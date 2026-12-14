@@ -52,6 +52,7 @@
       this.bowlY = 0;
       this.bowlWidth = 112;
       this.bowlHeight = 42;
+      this.environment = { left: 12, right: 12, groundY: 0, platforms: [] };
       this.reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.ui.reducedMotion.checked = this.reduceMotion;
 
@@ -103,9 +104,28 @@
       this.canvas.width = Math.round(this.width * this.dpr);
       this.canvas.height = Math.round(this.height * this.dpr);
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      this.playerX = this.clamp(this.playerX || this.width / 2, this.bowlWidth / 2 + 12, this.width - this.bowlWidth / 2 - 12);
       this.bowlY = this.height - Math.max(100, Math.min(140, this.height * 0.17));
+      this.layoutEnvironment();
+      this.playerX = this.clamp(this.playerX || this.width / 2, this.environment.left + this.bowlWidth / 2, this.environment.right - this.bowlWidth / 2);
       this.makeAmbient();
+    }
+
+    layoutEnvironment() {
+      const shelfWidth = Math.min(142, Math.max(44, this.width * .13));
+      const upperY = Math.max(150, Math.min(this.height * .45, this.height - 240));
+      const lowerY = Math.max(upperY + 70, Math.min(this.height * .67, this.height - 155));
+      this.environment = {
+        left: 12,
+        right: this.width - 12,
+        groundY: this.height - 58,
+        platforms: [upperY, lowerY].flatMap((y, index) => {
+          const width = shelfWidth * (index === 0 ? .78 : 1);
+          return [
+            { x: 0, y, width, height: 15, side: "left" },
+            { x: this.width - width, y, width, height: 15, side: "right" }
+          ];
+        })
+      };
     }
 
     makeAmbient() {
@@ -211,7 +231,7 @@
       } else if (this.pointerX !== null) {
         this.playerX += (this.pointerX - this.playerX) * Math.min(1, dt * 12);
       }
-      this.playerX = this.clamp(this.playerX, this.bowlWidth / 2 + 12, this.width - this.bowlWidth / 2 - 12);
+      this.playerX = this.clamp(this.playerX, this.environment.left + this.bowlWidth / 2, this.environment.right - this.bowlWidth / 2);
 
       this.spawnClock -= dt;
       if (this.spawnClock <= 0) {
@@ -222,6 +242,7 @@
       for (const item of this.items) {
         item.y += item.speed * dt;
         item.rotation += item.spin * dt;
+        if (this.resolveGroundCollision(item)) continue;
         if (item.y + item.radius >= this.bowlY - 5 && item.y - item.radius <= this.bowlY + 13 &&
             Math.abs(item.x - this.playerX) < this.bowlWidth * .42) {
           item.caught = true;
@@ -246,7 +267,7 @@
           this.updateHud();
         }
       }
-      this.items = this.items.filter((item) => !item.caught && item.y < this.height + 40);
+      this.items = this.items.filter((item) => !item.caught);
       if (this.timeLeft <= 0 && this.phase === "running") {
         this.timeLeft = 0;
         this.updateHud();
@@ -270,6 +291,14 @@
         spin: (Math.random() - .5) * 2.8,
         caught: false
       });
+    }
+
+    resolveGroundCollision(item) {
+      if (item.y + item.radius < this.environment.groundY) return false;
+      item.caught = true;
+      const color = item.type === "water" ? "#8fc7c4" : "#e58b50";
+      this.burst(item.x, this.environment.groundY - 2, color, 5);
+      return true;
     }
 
     burst(x, y, color, count) {
@@ -336,8 +365,13 @@
       ctx.restore();
 
       this.drawBrickwork(archX, archY, archWidth, archHeight);
+      this.drawKilnColumns(archX, archY, archWidth, archHeight);
       this.drawWaterChannels(time);
+      this.drawMechanicalGates();
+      this.drawStonePlatforms();
       this.drawKilnFloor(h);
+      this.drawFurnace(time);
+      this.drawPlatformPottery(time);
 
       const vignette = ctx.createRadialGradient(w / 2, h * .48, Math.min(w, h) * .17, w / 2, h * .48, Math.max(w, h) * .76);
       vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
@@ -354,6 +388,322 @@
         ctx.fill();
       }
       ctx.globalAlpha = 1;
+    }
+
+    drawKilnColumns(x, y, width, height) {
+      const ctx = this.ctx;
+      const top = y + height * .32;
+      const bottom = this.environment.groundY;
+      const columnWidth = Math.max(15, Math.min(31, this.width * .027));
+      for (const centerX of [x + width * .055, x + width * .945]) {
+        const left = centerX - columnWidth / 2;
+        const stone = ctx.createLinearGradient(left, 0, left + columnWidth, 0);
+        stone.addColorStop(0, "rgba(75, 49, 37, .82)");
+        stone.addColorStop(.35, "rgba(130, 88, 59, .66)");
+        stone.addColorStop(.7, "rgba(83, 54, 41, .8)");
+        stone.addColorStop(1, "rgba(39, 29, 24, .86)");
+        ctx.fillStyle = stone;
+        ctx.fillRect(left, top, columnWidth, bottom - top);
+        ctx.strokeStyle = "rgba(224, 172, 119, .23)";
+        ctx.lineWidth = 1;
+        for (const groove of [-.25, .25]) {
+          ctx.beginPath();
+          ctx.moveTo(centerX + columnWidth * groove, top + 8);
+          ctx.lineTo(centerX + columnWidth * groove, bottom - 8);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#79563d";
+        ctx.fillRect(left - 5, top - 7, columnWidth + 10, 9);
+        ctx.fillRect(left - 7, bottom - 20, columnWidth + 14, 20);
+        ctx.fillStyle = "rgba(231, 183, 126, .28)";
+        ctx.fillRect(left - 7, bottom - 20, columnWidth + 14, 2);
+      }
+    }
+
+    drawStonePlatforms() {
+      const ctx = this.ctx;
+      for (const platform of this.environment.platforms) {
+        const { x, y, width, height } = platform;
+        const stone = ctx.createLinearGradient(0, y, 0, y + height + 12);
+        stone.addColorStop(0, "#987553");
+        stone.addColorStop(.18, "#694d38");
+        stone.addColorStop(1, "#30241d");
+        ctx.fillStyle = stone;
+        ctx.beginPath();
+        ctx.moveTo(x, y + 3);
+        ctx.lineTo(x + 7, y);
+        ctx.lineTo(x + width - 8, y);
+        ctx.lineTo(x + width, y + 4);
+        ctx.lineTo(x + width - 3, y + height);
+        ctx.lineTo(x + 3, y + height);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "rgba(232, 191, 142, .35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 7, y + 1);
+        ctx.lineTo(x + width - 8, y + 1);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(25, 18, 14, .45)";
+        ctx.beginPath();
+        ctx.moveTo(x + 9, y + height - 4);
+        ctx.lineTo(x + width - 9, y + height - 4);
+        ctx.stroke();
+      }
+    }
+
+    drawMechanicalGates() {
+      const ctx = this.ctx;
+      const gateY = Math.max(170, Math.min(this.height * .43, this.height - 230));
+      const gateHeight = Math.min(104, this.height * .2);
+      const gateWidth = Math.min(34, this.width * .1);
+      for (const side of ["left", "right"]) {
+        const x = side === "left" ? this.width * .055 : this.width * .945 - gateWidth;
+        const frame = ctx.createLinearGradient(x, 0, x + gateWidth, 0);
+        frame.addColorStop(0, "#39291f");
+        frame.addColorStop(.5, "#a17b51");
+        frame.addColorStop(1, "#3a2a20");
+        ctx.fillStyle = frame;
+        ctx.fillRect(x, gateY, gateWidth, gateHeight);
+        ctx.fillStyle = "rgba(15, 12, 10, .78)";
+        ctx.fillRect(x + 5, gateY + 6, gateWidth - 10, gateHeight - 12);
+        ctx.strokeStyle = "rgba(212, 169, 112, .7)";
+        ctx.lineWidth = 2;
+        for (let bar = 0; bar < 3; bar += 1) {
+          const barX = x + 10 + bar * ((gateWidth - 20) / 2);
+          ctx.beginPath();
+          ctx.moveTo(barX, gateY + 8);
+          ctx.lineTo(barX, gateY + gateHeight - 8);
+          ctx.stroke();
+        }
+        for (const railY of [gateY + 8, gateY + gateHeight / 2, gateY + gateHeight - 8]) {
+          ctx.fillStyle = "#b68b58";
+          ctx.fillRect(x + 2, railY - 2, gateWidth - 4, 4);
+        }
+        this.drawGear(x + gateWidth / 2, gateY + gateHeight + 13, 10, 8);
+      }
+    }
+
+    drawGear(x, y, radius, teeth) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = "#9c754c";
+      ctx.strokeStyle = "rgba(38, 27, 19, .8)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let tooth = 0; tooth < teeth * 2; tooth += 1) {
+        const angle = tooth * Math.PI / teeth;
+        const outer = tooth % 2 === 0 ? radius : radius * .77;
+        const px = Math.cos(angle) * outer;
+        const py = Math.sin(angle) * outer;
+        if (tooth === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#3b2b20";
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * .28, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawFurnace(time) {
+      const ctx = this.ctx;
+      const width = Math.min(236, Math.max(142, this.width * .4));
+      const height = Math.min(174, Math.max(112, this.height * .25));
+      const x = (this.width - width) / 2;
+      const bottom = this.environment.groundY + 3;
+      const y = bottom - height;
+      const flickerTime = this.reduceMotion ? 0 : time;
+
+      const glow = ctx.createRadialGradient(this.width / 2, bottom - height * .44, 4, this.width / 2, bottom - height * .44, width * .88);
+      glow.addColorStop(0, "rgba(226, 104, 49, .24)");
+      glow.addColorStop(1, "rgba(119, 51, 30, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - width * .55, y - 25, width * 2.1, height + 55);
+
+      this.traceArch(ctx, x, y, width, height);
+      const masonry = ctx.createLinearGradient(x, y, x + width, bottom);
+      masonry.addColorStop(0, "#514033");
+      masonry.addColorStop(.5, "#96724f");
+      masonry.addColorStop(1, "#39291f");
+      ctx.fillStyle = masonry;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(224, 181, 133, .48)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const inset = Math.max(9, width * .075);
+      const innerX = x + inset;
+      const innerY = y + inset;
+      const innerWidth = width - inset * 2;
+      const innerHeight = height - inset;
+      this.traceArch(ctx, innerX, innerY, innerWidth, innerHeight);
+      ctx.save();
+      ctx.clip();
+      const fireBed = ctx.createLinearGradient(0, innerY, 0, bottom);
+      fireBed.addColorStop(0, "#1a100d");
+      fireBed.addColorStop(.62, "#381b12");
+      fireBed.addColorStop(1, "#7a321a");
+      ctx.fillStyle = fireBed;
+      ctx.fillRect(innerX, innerY, innerWidth, innerHeight + inset);
+
+      const fireGlow = ctx.createRadialGradient(this.width / 2, bottom - 18, 1, this.width / 2, bottom - 18, innerWidth * .72);
+      fireGlow.addColorStop(0, "rgba(255, 171, 75, .9)");
+      fireGlow.addColorStop(.35, "rgba(234, 91, 37, .52)");
+      fireGlow.addColorStop(1, "rgba(120, 35, 18, 0)");
+      ctx.fillStyle = fireGlow;
+      ctx.fillRect(innerX, innerY, innerWidth, innerHeight);
+
+      const flameCount = 5;
+      for (let flame = 0; flame < flameCount; flame += 1) {
+        const fraction = (flame + .5) / flameCount;
+        const flameX = innerX + innerWidth * fraction;
+        const sway = this.reduceMotion ? 0 : Math.sin(flickerTime * 5 + flame * 2.1) * innerWidth * .045;
+        const flameHeight = innerHeight * (.42 + (flame % 3) * .1 + (this.reduceMotion ? 0 : Math.sin(flickerTime * 4 + flame) * .06));
+        const flameWidth = innerWidth * (.23 + (flame % 2) * .05);
+        const flameGradient = ctx.createLinearGradient(0, bottom - flameHeight, 0, bottom);
+        flameGradient.addColorStop(0, "#ffd27a");
+        flameGradient.addColorStop(.38, "#f18a3d");
+        flameGradient.addColorStop(1, "#b84220");
+        ctx.fillStyle = flameGradient;
+        ctx.beginPath();
+        ctx.moveTo(flameX - flameWidth / 2, bottom + 2);
+        ctx.bezierCurveTo(flameX - flameWidth * .75, bottom - flameHeight * .42, flameX + sway - flameWidth * .08, bottom - flameHeight * .58, flameX + sway, bottom - flameHeight);
+        ctx.bezierCurveTo(flameX + sway + flameWidth * .34, bottom - flameHeight * .54, flameX + flameWidth * .75, bottom - flameHeight * .35, flameX + flameWidth / 2, bottom + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = "rgba(235, 190, 134, .52)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 4, bottom - 2);
+      ctx.lineTo(x + width - 4, bottom - 2);
+      ctx.stroke();
+      this.drawGear(x + 11, y + height * .52, 7, 8);
+      this.drawGear(x + width - 11, y + height * .52, 7, 8);
+    }
+
+    traceArch(ctx, x, y, width, height) {
+      ctx.beginPath();
+      ctx.moveTo(x, y + height);
+      ctx.lineTo(x, y + height * .43);
+      ctx.quadraticCurveTo(x, y, x + width / 2, y);
+      ctx.quadraticCurveTo(x + width, y, x + width, y + height * .43);
+      ctx.lineTo(x + width, y + height);
+      ctx.closePath();
+    }
+
+    drawPlatformPottery(time) {
+      const platforms = this.environment.platforms;
+      platforms.forEach((platform, index) => {
+        const left = platform.side === "left";
+        const x = platform.x + platform.width * (left ? .68 : .32);
+        this.drawDecorativeVessel(x, platform.y, index % 2 === 0 ? .9 : 1.05, index);
+      });
+
+      const pipeCount = this.width < 560 ? 3 : 5;
+      const spacing = this.width / (pipeCount + 1);
+      const vesselY = Math.max(150, Math.min(245, this.height * .29));
+      this.drawStorageVessel(spacing, vesselY, .78, time);
+      this.drawStorageVessel(this.width - spacing, vesselY, .78, time);
+    }
+
+    drawDecorativeVessel(x, platformY, scale, style) {
+      const ctx = this.ctx;
+      const height = 37 * scale;
+      const width = 25 * scale;
+      const colors = style % 2
+        ? ["#d0a16c", "#87553a", "#422c23"]
+        : ["#b8784e", "#6f4230", "#34231d"];
+      const glaze = ctx.createLinearGradient(x - width / 2, 0, x + width / 2, 0);
+      glaze.addColorStop(0, colors[2]);
+      glaze.addColorStop(.38, colors[0]);
+      glaze.addColorStop(.7, colors[1]);
+      glaze.addColorStop(1, colors[2]);
+      ctx.save();
+      ctx.translate(x, platformY);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = glaze;
+      ctx.beginPath();
+      ctx.moveTo(-7, -height + 1);
+      ctx.lineTo(-6, -height - 5);
+      ctx.lineTo(6, -height - 5);
+      ctx.lineTo(7, -height + 1);
+      ctx.quadraticCurveTo(8, -height + 9, 14, -height + 17);
+      ctx.quadraticCurveTo(18, -height + 27, 11, -2);
+      ctx.quadraticCurveTo(0, 3, -11, -2);
+      ctx.quadraticCurveTo(-18, -height + 27, -14, -height + 17);
+      ctx.quadraticCurveTo(-8, -height + 9, -7, -height + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(236, 193, 139, .68)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, -height + 1, 7, 2.5, 0, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-11, -height + 15);
+      ctx.quadraticCurveTo(0, -height + 20, 11, -height + 15);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(231, 187, 131, .6)";
+      ctx.fillRect(-10, -5, 20, 2);
+      ctx.restore();
+    }
+
+    drawStorageVessel(x, y, scale, time) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      ctx.strokeStyle = "rgba(177, 133, 87, .7)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-2, -3);
+      ctx.lineTo(-2, 1);
+      ctx.lineTo(-22, 1);
+      ctx.stroke();
+      ctx.fillStyle = "#9b714c";
+      ctx.beginPath();
+      ctx.ellipse(-23, 1, 4, 4, 0, 0, TAU);
+      ctx.fill();
+      ctx.translate(0, 12);
+      const clay = ctx.createLinearGradient(-14, 0, 14, 0);
+      clay.addColorStop(0, "#493126");
+      clay.addColorStop(.42, "#c18a5d");
+      clay.addColorStop(.72, "#80543b");
+      clay.addColorStop(1, "#39271e");
+      ctx.fillStyle = clay;
+      ctx.beginPath();
+      ctx.moveTo(-5, -12);
+      ctx.lineTo(-4, -19);
+      ctx.lineTo(4, -19);
+      ctx.lineTo(5, -12);
+      ctx.quadraticCurveTo(15, -6, 13, 7);
+      ctx.quadraticCurveTo(11, 20, 0, 20);
+      ctx.quadraticCurveTo(-11, 20, -13, 7);
+      ctx.quadraticCurveTo(-15, -6, -5, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(232, 184, 130, .72)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(0, -12, 5, 2, 0, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, 17, 8, 2, 0, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = .65;
+      ctx.fillStyle = "#80bdb9";
+      ctx.beginPath();
+      ctx.ellipse(0, 5 + (this.reduceMotion ? 0 : Math.sin(time * 2 + x) * 1.2), 8, 3, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
     }
 
     drawBrickwork(x, y, width, height) {
@@ -388,34 +738,65 @@
       const ctx = this.ctx;
       const count = this.width < 560 ? 3 : 5;
       const spacing = this.width / (count + 1);
-      const top = 104;
-      const bottom = this.bowlY - 85;
+      const top = Math.max(118, Math.min(150, this.height * .18));
+      const bottom = Math.max(top + 80, Math.min(this.bowlY - 85, this.environment.groundY - 112));
+      const firstX = spacing;
+      const lastX = this.width - spacing;
       ctx.save();
       ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(102, 70, 47, .82)";
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(firstX, top);
+      ctx.lineTo(lastX, top);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(204, 157, 105, .6)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(firstX, top - 4);
+      ctx.lineTo(lastX, top - 4);
+      ctx.stroke();
+
       for (let i = 1; i <= count; i += 1) {
         const x = spacing * i;
-        ctx.strokeStyle = "rgba(182, 143, 102, .16)";
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(78, 55, 39, .88)";
+        ctx.lineWidth = 11;
         ctx.beginPath();
         ctx.moveTo(x, top);
         ctx.lineTo(x, bottom);
         ctx.stroke();
-        ctx.strokeStyle = "rgba(222, 169, 117, .26)";
+        ctx.strokeStyle = "rgba(181, 136, 91, .57)";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(x, top + 7);
+        ctx.lineTo(x, bottom - 4);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(229, 188, 140, .53)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(x - 4, top + 8);
-        ctx.lineTo(x - 4, bottom - 4);
+        ctx.moveTo(x - 2, top + 8);
+        ctx.lineTo(x - 2, bottom - 5);
         ctx.stroke();
-        ctx.fillStyle = "rgba(213, 135, 77, .35)";
+        for (let clampY = top + 48; clampY < bottom - 12; clampY += 82) {
+          ctx.fillStyle = "#9c774f";
+          ctx.fillRect(x - 7, clampY, 14, 4);
+          ctx.fillStyle = "rgba(236, 195, 141, .45)";
+          ctx.fillRect(x - 6, clampY, 12, 1);
+        }
+        ctx.fillStyle = "#b88b5d";
         ctx.beginPath();
-        ctx.ellipse(x, top + 4, 8, 4, 0, 0, TAU);
+        ctx.ellipse(x, top, 7, 4, 0, 0, TAU);
         ctx.fill();
-        const beadY = top + ((time * 44 + i * 91) % Math.max(1, bottom - top));
-        ctx.globalAlpha = .58;
-        ctx.fillStyle = "#8fc7c4";
+        const flowTime = this.reduceMotion ? 0 : time;
+        const beadY = top + ((flowTime * 44 + i * 91) % Math.max(1, bottom - top));
+        ctx.globalAlpha = .72;
+        ctx.fillStyle = "#91c9c4";
+        ctx.shadowColor = "rgba(108, 204, 198, .75)";
+        ctx.shadowBlur = 7;
         ctx.beginPath();
-        ctx.ellipse(x, beadY, 2, 4, 0, 0, TAU);
+        ctx.ellipse(x, beadY, 2.2, 4.5, 0, 0, TAU);
         ctx.fill();
+        ctx.shadowBlur = 0;
         ctx.globalAlpha = 1;
       }
       ctx.restore();
@@ -423,14 +804,14 @@
 
     drawKilnFloor(h) {
       const ctx = this.ctx;
-      const y = h - 58;
+      const y = this.environment.groundY;
       const floor = ctx.createLinearGradient(0, y, 0, h);
       floor.addColorStop(0, "rgba(144, 83, 48, .12)");
       floor.addColorStop(1, "rgba(12, 10, 9, .9)");
       ctx.fillStyle = floor;
       ctx.fillRect(0, y, this.width, h - y);
-      ctx.strokeStyle = "rgba(201, 140, 88, .15)";
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(212, 157, 101, .42)";
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(this.width, y);
