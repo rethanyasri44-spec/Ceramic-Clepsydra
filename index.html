@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#110d0b">
+  <meta name="description" content="A quiet arcade game of water, fire, and ancient ceramic craft.">
+  <title>Ceramic Clepsydra</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="game-shell">
+    <canvas id="game-canvas" aria-label="Ceramic Clepsydra game. Move your vessel to catch water and avoid embers."></canvas>
+
+    <header class="hud" id="hud" aria-live="polite" hidden>
+      <div class="hud-brand">
+        <span class="eyebrow">THE KILN OF HOURS</span>
+        <strong>Ceramic Clepsydra</strong>
+      </div>
+      <div class="hud-stats">
+        <div class="stat">
+          <span class="stat-label">WATER</span>
+          <span class="stat-value"><span id="water-count">0</span><span class="stat-divider"> / 18</span></span>
+          <span class="water-track"><span id="water-fill"></span></span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">REMAINING</span>
+          <span class="stat-value" id="time-count">75</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">VESSEL</span>
+          <span class="stat-value lives" id="lives-count" aria-label="3 vessel lives">◆ ◆ ◆</span>
+        </div>
+      </div>
+      <button class="pause-button" id="pause-button" type="button" aria-label="Pause game">Ⅱ</button>
+    </header>
+
+    <div class="status-note" id="status-note" hidden>THE WATER REMEMBERS</div>
+
+    <section class="screen" id="start-screen">
+      <div class="screen-card">
+        <span class="eyebrow">AN ARCADE GAME OF FIRE &amp; WATER</span>
+        <h1>Ceramic<br><em>Clepsydra</em></h1>
+        <p class="intro-copy">A water clock is running dry. Guide the vessel through the kiln, gather its falling water, and keep the embers at bay.</p>
+        <div class="how-to">
+          <span class="how-to-icon" aria-hidden="true">⌁</span>
+          <span><b>Move</b> with your mouse, touch, or <kbd>A</kbd> <kbd>D</kbd> keys.<br><b>Catch</b> water. <b>Evade</b> the burning cinders.</span>
+        </div>
+        <button class="primary-button" id="start-button" type="button">Begin the keeping <span aria-hidden="true">↗</span></button>
+        <span class="fine-print">GATHER 18 DROPS · GUARD YOUR VESSEL · 75 SECONDS</span>
+      </div>
+    </section>
+
+    <section class="screen" id="pause-screen" hidden>
+      <div class="screen-card compact-card">
+        <span class="eyebrow">THE KILN HOLDS ITS BREATH</span>
+        <h2>Time is still.</h2>
+        <p class="intro-copy">Your vessel is safe while the clock is paused.</p>
+        <button class="primary-button" id="resume-button" type="button">Return to the kiln <span aria-hidden="true">↗</span></button>
+        <button class="text-button" id="restart-button" type="button">Begin again</button>
+      </div>
+    </section>
+
+    <section class="screen" id="end-screen" hidden>
+      <div class="screen-card compact-card">
+        <span class="eyebrow" id="end-eyebrow">THE LAST DROP FALLS</span>
+        <h2 id="end-title">The kiln grows quiet.</h2>
+        <p class="intro-copy" id="end-copy"></p>
+        <button class="primary-button" id="play-again-button" type="button">Tend the clock again <span aria-hidden="true">↗</span></button>
+      </div>
+    </section>
+
+    <footer class="footer-note" id="footer-note">
+      <span>FIRED CLAY · RUNNING WATER · UNREPEATED TIME</span>
+      <span>ESC TO PAUSE</span>
+    </footer>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
