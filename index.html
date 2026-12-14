@@ -10,7 +10,7 @@
 </head>
 <body>
   <main class="game-shell">
-    <canvas id="game-canvas" aria-label="Ceramic Clepsydra game. Move your vessel to catch water and avoid embers."></canvas>
+    <canvas id="game-canvas" aria-label="Ceramic Clepsydra game. Run and jump through the kiln to catch water and avoid embers."></canvas>
 
     <header class="hud" id="hud" aria-live="polite" hidden>
       <div class="hud-brand">
@@ -28,8 +28,8 @@
           <span class="stat-value" id="time-count">75</span>
         </div>
         <div class="stat">
-          <span class="stat-label">VESSEL</span>
-          <span class="stat-value lives" id="lives-count" aria-label="3 vessel lives">◆ ◆ ◆</span>
+          <span class="stat-label">KEEPER</span>
+          <span class="stat-value lives" id="lives-count" aria-label="3 keeper lives">◆ ◆ ◆</span>
         </div>
       </div>
       <button class="pause-button" id="pause-button" type="button" aria-label="Pause game">Ⅱ</button>
@@ -42,7 +42,7 @@
         <div class="menu-copy">
           <span class="eyebrow">A KILN-SIDE ARCADE · EST. BEFORE TIME</span>
           <h1 class="ceramic-title"><span>Ceramic</span><em>Clepsydra</em></h1>
-          <p class="menu-description">Keep the water clock alive.<br>Mind the fire. Gather every drop.</p>
+          <p class="menu-description">Keep the water clock alive.<br>Leap the kiln shelves. Gather every drop.</p>
           <div class="menu-rule"><span></span><i aria-hidden="true">✦</i><span></span></div>
           <span class="menu-caption">FIRED CLAY · RUNNING WATER · UNREPEATED TIME</span>
         </div>
@@ -50,7 +50,10 @@
           <button class="menu-button menu-play" id="start-button" type="button"><span class="menu-button-mark" aria-hidden="true">↗</span><span>Play Game</span></button>
           <button class="menu-button" id="how-to-button" type="button"><span class="menu-button-mark" aria-hidden="true">Ⅰ</span><span>How to Play</span></button>
           <button class="menu-button" id="settings-button" type="button"><span class="menu-button-mark" aria-hidden="true">Ⅱ</span><span>Settings</span></button>
-          <span class="menu-controls">MOVE <kbd>A</kbd> <kbd>D</kbd> <span>OR</span> POINTER</span>
+          <div class="menu-controls">
+            <span>MOVE <kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></span>
+            <span>JUMP <kbd>W</kbd> / <kbd>SPACE</kbd></span>
+          </div>
         </nav>
       </div>
     </section>
@@ -59,11 +62,11 @@
       <div class="screen-card compact-card menu-panel">
         <span class="eyebrow">A MOMENT WITH THE KEEPER</span>
         <h2>How to play</h2>
-        <p class="intro-copy">The clepsydra is thirsty. Guide the clay vessel through the kiln and restore its measure before time runs out.</p>
+        <p class="intro-copy">The clepsydra is thirsty. Guide the clay keeper through the kiln and restore its measure before time runs out.</p>
         <div class="instruction-list">
           <div><span class="instruction-mark water-mark" aria-hidden="true">◆</span><p><b>Catch the water</b><br>Gather 18 cool drops to complete the clock.</p></div>
-          <div><span class="instruction-mark ember-mark" aria-hidden="true">✦</span><p><b>Keep clear of embers</b><br>Each cinder that reaches your vessel costs a life.</p></div>
-          <div><span class="instruction-mark" aria-hidden="true">↔</span><p><b>Move your vessel</b><br>Use <kbd>A</kbd> / <kbd>D</kbd>, arrow keys, mouse, or touch.</p></div>
+          <div><span class="instruction-mark ember-mark" aria-hidden="true">✦</span><p><b>Keep clear of embers</b><br>Each cinder that reaches the keeper costs a life.</p></div>
+          <div><span class="instruction-mark" aria-hidden="true">↔</span><p><b>Run and jump</b><br>Move with <kbd>A</kbd> / <kbd>D</kbd> or arrow keys. Jump with <kbd>W</kbd> or <kbd>SPACE</kbd>. Land on the stone shelves.</p></div>
         </div>
         <button class="primary-button" id="how-to-back-button" type="button">Back to the kiln <span aria-hidden="true">↗</span></button>
       </div>
@@ -86,7 +89,7 @@
       <div class="screen-card compact-card">
         <span class="eyebrow">THE KILN HOLDS ITS BREATH</span>
         <h2>Time is still.</h2>
-        <p class="intro-copy">Your vessel is safe while the clock is paused.</p>
+        <p class="intro-copy">Your keeper is safe while the clock is paused.</p>
         <button class="primary-button" id="resume-button" type="button">Return to the kiln <span aria-hidden="true">↗</span></button>
         <button class="text-button" id="restart-button" type="button">Begin again</button>
       </div>

@@ -47,11 +47,11 @@
       this.elapsed = 0;
       this.flash = 0;
       this.lastFrame = 0;
-      this.pointerX = null;
-      this.playerX = 0;
-      this.bowlY = 0;
-      this.bowlWidth = 112;
-      this.bowlHeight = 42;
+      this.player = {
+        x: 0, y: 0, width: 38, height: 50, vx: 0, vy: 0,
+        grounded: true, facing: 1, state: "idle", animationTime: 0,
+        jumpBuffer: 0, coyoteTime: 0, invulnerable: 0
+      };
       this.environment = { left: 12, right: 12, groundY: 0, platforms: [] };
       this.reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.ui.reducedMotion.checked = this.reduceMotion;
@@ -67,20 +67,24 @@
     bindEvents() {
       window.addEventListener("resize", () => this.resize());
       window.addEventListener("keydown", (event) => {
-        if (["ArrowLeft", "ArrowRight", " "].includes(event.key)) event.preventDefault();
-        this.keys.add(event.key.toLowerCase());
+        const key = event.key.toLowerCase();
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) event.preventDefault();
+        if ((key === "w" || event.code === "Space") && !event.repeat && this.phase === "running") {
+          this.player.jumpBuffer = .16;
+        }
+        this.keys.add(key);
         if (event.key === "Escape") this.togglePause();
       });
-      window.addEventListener("keyup", (event) => this.keys.delete(event.key.toLowerCase()));
+      window.addEventListener("keyup", (event) => {
+        const key = event.key.toLowerCase();
+        this.keys.delete(key);
+        if ((key === "w" || event.code === "Space") && this.player.vy < -140) {
+          this.player.vy *= .55;
+        }
+      });
       window.addEventListener("blur", () => {
         this.keys.clear();
         if (this.phase === "running") this.setPhase("paused");
-      });
-      this.canvas.addEventListener("pointermove", (event) => {
-        this.pointerX = event.clientX;
-      });
-      this.canvas.addEventListener("pointerdown", (event) => {
-        this.pointerX = event.clientX;
       });
 
       document.getElementById("start-button").addEventListener("click", () => this.start());
@@ -104,9 +108,17 @@
       this.canvas.width = Math.round(this.width * this.dpr);
       this.canvas.height = Math.round(this.height * this.dpr);
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      this.bowlY = this.height - Math.max(100, Math.min(140, this.height * 0.17));
       this.layoutEnvironment();
-      this.playerX = this.clamp(this.playerX || this.width / 2, this.environment.left + this.bowlWidth / 2, this.environment.right - this.bowlWidth / 2);
+      this.player.x = this.clamp(this.player.x || (this.width - this.player.width) / 2, this.environment.left, this.environment.right - this.player.width);
+      if (this.phase !== "running" || this.player.grounded) {
+        this.player.y = this.environment.groundY - this.player.height;
+        this.player.vy = 0;
+        this.player.grounded = true;
+      } else if (this.player.y + this.player.height > this.environment.groundY) {
+        this.player.y = this.environment.groundY - this.player.height;
+        this.player.vy = 0;
+        this.player.grounded = true;
+      }
       this.makeAmbient();
     }
 
@@ -148,8 +160,17 @@
       this.elapsed = 0;
       this.items = [];
       this.particles = [];
-      this.playerX = this.width / 2;
-      this.pointerX = null;
+      this.player.x = (this.width - this.player.width) / 2;
+      this.player.y = this.environment.groundY - this.player.height;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.grounded = true;
+      this.player.facing = 1;
+      this.player.state = "idle";
+      this.player.animationTime = 0;
+      this.player.jumpBuffer = 0;
+      this.player.coyoteTime = .12;
+      this.player.invulnerable = 0;
       this.setPhase("running");
       this.updateHud();
     }
@@ -179,7 +200,7 @@
       this.ui.endCopy.textContent = won
         ? `You gathered all ${TARGET_WATER} drops with ${Math.ceil(this.timeLeft)} seconds to spare. The old clock keeps its measure.`
         : this.lives <= 0
-          ? `The vessel could not withstand the embers. You gathered ${this.water} of ${TARGET_WATER} drops.`
+          ? `The keeper could not withstand the embers. You gathered ${this.water} of ${TARGET_WATER} drops.`
           : `The water ran out of time. You gathered ${this.water} of ${TARGET_WATER} drops.`;
     }
 
@@ -188,7 +209,7 @@
       this.ui.waterFill.style.width = `${Math.min(100, this.water / TARGET_WATER * 100)}%`;
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
       this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
-      this.ui.lives.setAttribute("aria-label", `${this.lives} vessel lives`);
+      this.ui.lives.setAttribute("aria-label", `${this.lives} keeper lives`);
     }
 
     frame(timestamp) {
@@ -223,15 +244,8 @@
 
       this.elapsed += dt;
       this.timeLeft -= dt;
-      const moveLeft = this.keys.has("a") || this.keys.has("arrowleft");
-      const moveRight = this.keys.has("d") || this.keys.has("arrowright");
-      if (moveLeft || moveRight) {
-        this.pointerX = null;
-        this.playerX += ((moveRight ? 1 : 0) - (moveLeft ? 1 : 0)) * 430 * dt;
-      } else if (this.pointerX !== null) {
-        this.playerX += (this.pointerX - this.playerX) * Math.min(1, dt * 12);
-      }
-      this.playerX = this.clamp(this.playerX, this.environment.left + this.bowlWidth / 2, this.environment.right - this.bowlWidth / 2);
+      this.updatePlayer(dt);
+      this.player.invulnerable = Math.max(0, this.player.invulnerable - dt);
 
       this.spawnClock -= dt;
       if (this.spawnClock <= 0) {
@@ -242,22 +256,25 @@
       for (const item of this.items) {
         item.y += item.speed * dt;
         item.rotation += item.spin * dt;
-        if (this.resolveGroundCollision(item)) continue;
-        if (item.y + item.radius >= this.bowlY - 5 && item.y - item.radius <= this.bowlY + 13 &&
-            Math.abs(item.x - this.playerX) < this.bowlWidth * .42) {
+        if (this.intersectsPlayer(item)) {
           item.caught = true;
           if (item.type === "water") {
             this.water += 1;
-            this.burst(item.x, this.bowlY - 9, "#a2d4d0", 10);
+            this.burst(item.x, item.y, "#a2d4d0", 10);
             if (this.water >= TARGET_WATER) {
               this.updateHud();
               this.setPhase("won");
               break;
             }
-          } else {
+          } else if (this.player.invulnerable <= 0) {
             this.lives -= 1;
             this.flash = 1;
-            this.burst(item.x, this.bowlY - 8, "#e07b43", 15);
+            this.player.invulnerable = 1.15;
+            this.player.vx = item.x < this.player.x + this.player.width / 2 ? 220 : -220;
+            this.player.vy = -320;
+            this.player.grounded = false;
+            this.player.coyoteTime = 0;
+            this.burst(item.x, item.y, "#e07b43", 15);
             if (this.lives <= 0) {
               this.updateHud();
               this.setPhase("lost");
@@ -265,7 +282,9 @@
             }
           }
           this.updateHud();
+          continue;
         }
+        this.resolveGroundCollision(item);
       }
       this.items = this.items.filter((item) => !item.caught);
       if (this.timeLeft <= 0 && this.phase === "running") {
@@ -275,6 +294,81 @@
       } else if (Math.floor(this.timeLeft) !== Math.floor(this.timeLeft + dt)) {
         this.updateHud();
       }
+    }
+
+    updatePlayer(dt) {
+      const player = this.player;
+      const movingLeft = this.keys.has("a") || this.keys.has("arrowleft");
+      const movingRight = this.keys.has("d") || this.keys.has("arrowright");
+      const direction = (movingRight ? 1 : 0) - (movingLeft ? 1 : 0);
+
+      if (direction !== 0) {
+        player.vx += direction * 1900 * dt;
+        player.vx = this.clamp(player.vx, -300, 300);
+        player.facing = direction;
+      } else {
+        player.vx *= Math.exp(-10 * dt);
+        if (Math.abs(player.vx) < 5) player.vx = 0;
+      }
+
+      player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
+      player.coyoteTime = player.grounded ? .12 : Math.max(0, player.coyoteTime - dt);
+      if (player.jumpBuffer > 0 && player.coyoteTime > 0) {
+        player.vy = -980;
+        player.grounded = false;
+        player.coyoteTime = 0;
+        player.jumpBuffer = 0;
+      }
+
+      const previousX = player.x;
+      player.x += player.vx * dt;
+      for (const platform of this.environment.platforms) {
+        const overlapsY = player.y < platform.y + platform.height && player.y + player.height > platform.y;
+        if (!overlapsY || player.x + player.width <= platform.x || player.x >= platform.x + platform.width) continue;
+        if (player.vx > 0 && previousX + player.width <= platform.x) {
+          player.x = platform.x - player.width;
+          player.vx = 0;
+        } else if (player.vx < 0 && previousX >= platform.x + platform.width) {
+          player.x = platform.x + platform.width;
+          player.vx = 0;
+        }
+      }
+      player.x = this.clamp(player.x, this.environment.left, this.environment.right - player.width);
+
+      const previousY = player.y;
+      const previousBottom = previousY + player.height;
+      player.vy = Math.min(1000, player.vy + 1700 * dt);
+      player.y += player.vy * dt;
+      player.grounded = false;
+
+      if (player.vy >= 0) {
+        let landing = null;
+        for (const platform of this.environment.platforms) {
+          const overlapsX = player.x + player.width > platform.x && player.x < platform.x + platform.width;
+          const crossedTop = previousBottom <= platform.y + 2 && player.y + player.height >= platform.y;
+          if (overlapsX && crossedTop && (!landing || platform.y < landing.y)) landing = platform;
+        }
+        if (landing) {
+          player.y = landing.y - player.height;
+          player.vy = 0;
+          player.grounded = true;
+        } else if (player.y + player.height >= this.environment.groundY) {
+          player.y = this.environment.groundY - player.height;
+          player.vy = 0;
+          player.grounded = true;
+        }
+      }
+
+      player.state = !player.grounded ? "jumping" : Math.abs(player.vx) > 18 ? "walking" : "idle";
+      player.animationTime += dt * (player.state === "walking" ? 12 : player.state === "idle" ? 2 : 5);
+    }
+
+    intersectsPlayer(item) {
+      const player = this.player;
+      return item.x + item.radius >= player.x &&
+        item.x - item.radius <= player.x + player.width &&
+        item.y + item.radius >= player.y &&
+        item.y - item.radius <= player.y + player.height;
     }
 
     spawnItem() {
@@ -320,7 +414,7 @@
       this.drawKiln(time);
       this.drawEmbers(time);
       this.drawItems();
-      this.drawVessel(time);
+      this.drawPlayer();
       this.drawParticles();
       if (this.flash > 0) {
         ctx.fillStyle = `rgba(190, 75, 35, ${this.flash * .12})`;
@@ -739,7 +833,7 @@
       const count = this.width < 560 ? 3 : 5;
       const spacing = this.width / (count + 1);
       const top = Math.max(118, Math.min(150, this.height * .18));
-      const bottom = Math.max(top + 80, Math.min(this.bowlY - 85, this.environment.groundY - 112));
+      const bottom = Math.max(top + 80, this.environment.groundY - 112);
       const firstX = spacing;
       const lastX = this.width - spacing;
       ctx.save();
@@ -886,63 +980,136 @@
       }
     }
 
-    drawVessel(time) {
+    drawPlayer() {
       const ctx = this.ctx;
-      const x = this.playerX;
-      const y = this.bowlY;
-      const half = this.bowlWidth / 2;
-      const sway = this.phase === "running" && !this.reduceMotion ? Math.sin(time * 2.1) * 1.3 : 0;
-      ctx.save();
-      ctx.translate(x, y + sway);
-      ctx.shadowColor = "rgba(202, 105, 53, .28)";
-      ctx.shadowBlur = 25;
+      const player = this.player;
+      const walking = player.state === "walking" && !this.reduceMotion;
+      const jumping = player.state === "jumping";
+      const step = walking ? Math.sin(player.animationTime) : 0;
+      const bob = this.reduceMotion ? 0 : player.state === "idle"
+        ? Math.sin(player.animationTime) * 1.2
+        : walking ? Math.abs(step) * 1.3 : 0;
+      const centerX = player.x + player.width / 2;
+      const footY = player.y + player.height;
 
-      const body = ctx.createLinearGradient(0, -8, 0, this.bowlHeight);
-      body.addColorStop(0, "#d59966");
-      body.addColorStop(.16, "#9d593c");
-      body.addColorStop(.7, "#743d2d");
-      body.addColorStop(1, "#48291f");
+      ctx.save();
+      ctx.globalAlpha = player.invulnerable > 0 && Math.floor(player.invulnerable * 12) % 2 === 0 ? .42 : 1;
+      ctx.fillStyle = `rgba(11, 8, 7, ${player.grounded ? .42 : .2})`;
+      ctx.beginPath();
+      ctx.ellipse(centerX, footY + 2, player.grounded ? 20 : 13, 4, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = player.invulnerable > 0 && Math.floor(player.invulnerable * 12) % 2 === 0 ? .42 : 1;
+      ctx.translate(centerX, player.y + bob);
+      if (walking) ctx.rotate(step * .035);
+      ctx.scale(player.facing, 1);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      const armSwing = walking ? step * 5 : 0;
+      const armLift = jumping ? -9 : 0;
+      const legSwing = walking ? step * 5 : 0;
+      ctx.strokeStyle = "#573626";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      if (jumping) {
+        ctx.moveTo(-8, 29);
+        ctx.quadraticCurveTo(-16, 22, -15, 15);
+        ctx.moveTo(8, 29);
+        ctx.quadraticCurveTo(16, 22, 15, 15);
+      } else {
+        ctx.moveTo(-8, 29);
+        ctx.lineTo(-14, 33 + armSwing + armLift);
+        ctx.moveTo(8, 29);
+        ctx.lineTo(14, 33 - armSwing + armLift);
+      }
+      ctx.stroke();
+      ctx.fillStyle = "#c17d50";
+      ctx.beginPath();
+      ctx.arc(jumping ? -15 : -14, jumping ? 15 : 33 + armSwing + armLift, 3, 0, TAU);
+      ctx.arc(jumping ? 15 : 14, jumping ? 15 : 33 - armSwing + armLift, 3, 0, TAU);
+      ctx.fill();
+
+      ctx.strokeStyle = "#573626";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      if (jumping) {
+        ctx.moveTo(-5, 42);
+        ctx.lineTo(-8, 46);
+        ctx.lineTo(-3, 48);
+        ctx.moveTo(5, 42);
+        ctx.lineTo(8, 46);
+        ctx.lineTo(3, 48);
+      } else {
+        ctx.moveTo(-5, 41);
+        ctx.lineTo(-6 - legSwing, 48);
+        ctx.moveTo(5, 41);
+        ctx.lineTo(6 + legSwing, 48);
+      }
+      ctx.stroke();
+
+      const body = ctx.createLinearGradient(-12, 0, 12, 0);
+      body.addColorStop(0, "#603729");
+      body.addColorStop(.35, "#c27b50");
+      body.addColorStop(.66, "#a45c3d");
+      body.addColorStop(1, "#482a22");
+      ctx.shadowColor = "rgba(202, 105, 53, .45)";
+      ctx.shadowBlur = 13;
       ctx.fillStyle = body;
       ctx.beginPath();
-      ctx.moveTo(-half, -4);
-      ctx.quadraticCurveTo(-half + 8, this.bowlHeight * .72, -half * .58, this.bowlHeight);
-      ctx.quadraticCurveTo(0, this.bowlHeight + 10, half * .58, this.bowlHeight);
-      ctx.quadraticCurveTo(half - 8, this.bowlHeight * .72, half, -4);
+      ctx.moveTo(-7, 23);
+      ctx.quadraticCurveTo(-14, 30, -10, 40);
+      ctx.quadraticCurveTo(0, 46, 10, 40);
+      ctx.quadraticCurveTo(14, 30, 7, 23);
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
-
-      ctx.strokeStyle = "#dca471";
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = "rgba(236, 183, 128, .75)";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.ellipse(0, -4, half, 10, 0, 0, TAU);
+      ctx.moveTo(-9, 36);
+      ctx.quadraticCurveTo(0, 39, 9, 36);
       ctx.stroke();
-      ctx.strokeStyle = "rgba(255, 220, 171, .46)";
+
+      const head = ctx.createLinearGradient(-11, 3, 11, 21);
+      head.addColorStop(0, "#dba16b");
+      head.addColorStop(.48, "#bd744b");
+      head.addColorStop(1, "#75412e");
+      ctx.fillStyle = head;
+      ctx.beginPath();
+      ctx.moveTo(-7, 7);
+      ctx.lineTo(-6, 3);
+      ctx.lineTo(6, 3);
+      ctx.lineTo(7, 7);
+      ctx.quadraticCurveTo(12, 12, 10, 18);
+      ctx.quadraticCurveTo(8, 23, 0, 23);
+      ctx.quadraticCurveTo(-8, 23, -10, 18);
+      ctx.quadraticCurveTo(-12, 12, -7, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#e2b27a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 7, 2.5, 0, 0, TAU);
+      ctx.stroke();
+
+      ctx.fillStyle = "#32231c";
+      ctx.beginPath();
+      ctx.ellipse(-3.5, 14, 1.2, jumping ? 1.8 : 2.1, 0, 0, TAU);
+      ctx.ellipse(3.5, 14, 1.2, jumping ? 1.8 : 2.1, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(70, 38, 28, .8)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.ellipse(0, -5, half - 4, 6, 0, Math.PI, TAU);
+      ctx.arc(0, 17, 2, .15, Math.PI - .15);
       ctx.stroke();
 
-      ctx.save();
+      ctx.fillStyle = "rgba(239, 177, 121, .68)";
       ctx.beginPath();
-      ctx.ellipse(0, -2, half - 5, 7, 0, 0, Math.PI);
-      ctx.clip();
-      const fillLevel = this.water / TARGET_WATER;
-      if (fillLevel > 0) {
-        ctx.fillStyle = "rgba(119, 181, 176, .7)";
-        ctx.fillRect(-half, 7 + (1 - fillLevel) * 17, this.bowlWidth, this.bowlHeight);
-      }
-      ctx.restore();
-
-      ctx.strokeStyle = "rgba(224, 172, 119, .55)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(-half * .64, 13);
-      ctx.quadraticCurveTo(0, 17, half * .64, 13);
-      ctx.stroke();
-      ctx.fillStyle = "#e2b27a";
-      ctx.beginPath();
-      ctx.arc(0, 22, 2.3, 0, TAU);
+      ctx.arc(-7, 15, 1.5, 0, TAU);
+      ctx.arc(7, 15, 1.5, 0, TAU);
       ctx.fill();
       ctx.restore();
     }
