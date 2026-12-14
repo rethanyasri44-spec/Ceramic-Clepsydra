@@ -13,25 +13,27 @@
   const LEVELS = Object.freeze([
     {
       name: "THE FIRST FIRING",
-      targetWater: 18,
+      targetWater: 100,
+      sourceCapacity: 100,
+      flowRate: 2.5,
       duration: 75,
       spawnBase: .9,
       spawnMinimum: .43,
       spawnJitter: .24,
       hazardChance: .2,
-      waterSpeed: 145,
       emberSpeed: 190,
       extraPlatforms: false
     },
     {
       name: "THE BRONZE TEMPERING",
-      targetWater: 22,
+      targetWater: 100,
+      sourceCapacity: 100,
+      flowRate: 2.2,
       duration: 80,
       spawnBase: .72,
       spawnMinimum: .37,
       spawnJitter: .2,
       hazardChance: .3,
-      waterSpeed: 175,
       emberSpeed: 225,
       extraPlatforms: true
     }
@@ -109,11 +111,15 @@
       this.particles = [];
       this.ambient = [];
       this.water = 0;
+      this.sourceWater = LEVELS[0].sourceCapacity;
       this.lives = START_LIVES;
       this.timeLeft = LEVELS[0].duration;
       this.spawnClock = 0;
       this.elapsed = 0;
       this.flash = 0;
+      this.valveOpen = false;
+      this.valveNotice = "";
+      this.valveNoticeTime = 0;
       this.lastFrame = 0;
       this.player = {
         x: 0, y: 0, width: 38, height: 50, vx: 0, vy: 0,
@@ -141,6 +147,9 @@
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) event.preventDefault();
         if ((key === "w" || event.code === "Space") && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.player.jumpBuffer = .16;
+        }
+        if (key === "e" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.toggleSiphonValve();
         }
         this.keys.add(key);
         if (event.key === "Escape") this.togglePause();
@@ -212,11 +221,25 @@
           { x: this.width * .6, y: this.height * .38, width: this.width * .18, height: 15, side: "center" }
         );
       }
+      const groundY = this.height - 58;
+      const vesselHeight = Math.min(76, Math.max(62, this.height * .085));
+      const valveX = this.width - Math.min(112, Math.max(70, this.width * .09));
+      const valveY = Math.min(lowerY - 30, groundY - vesselHeight - 110);
       this.environment = {
         left: 12,
         right: this.width - 12,
-        groundY: this.height - 58,
-        platforms
+        groundY,
+        platforms,
+        siphon: {
+          source: { x: valveX, y: Math.max(75, Math.min(165, Math.min(this.height * .18, valveY - 42))) },
+          valve: { x: valveX, y: valveY, radius: Math.max(220, this.height * .3) },
+          vessel: {
+            x: valveX,
+            y: groundY,
+            width: Math.min(92, Math.max(70, this.width * .12)),
+            height: vesselHeight
+          }
+        }
       };
     }
 
@@ -260,6 +283,10 @@
       this.items = [];
       this.particles = [];
       this.keys.clear();
+      this.sourceWater = this.currentLevel().sourceCapacity;
+      this.valveOpen = false;
+      this.valveNotice = "";
+      this.valveNoticeTime = 0;
       this.player.x = (this.width - this.player.width) / 2;
       this.player.y = this.environment.groundY - this.player.height;
       this.player.vx = 0;
@@ -339,18 +366,18 @@
         this.ui.endEyebrow.textContent = finalLevel ? "THE KILN'S LAST MEASURE" : "THE FIRST FIRING ENDURES";
         this.ui.endTitle.textContent = finalLevel ? "Both fires are tended." : `Level ${this.levelIndex + 1} complete.`;
         this.ui.endCopy.textContent = finalLevel
-          ? `You gathered every drop across both levels. The clepsydra keeps its measure.`
-          : `You gathered ${level.targetWater} drops. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
+          ? "You filled both vessels. The clepsydra keeps its measure."
+          : `You filled the first vessel. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
         this.ui.endPrimaryLabel.textContent = finalLevel ? "Return to the kiln" : `Continue to level ${this.levelIndex + 2}`;
         this.ui.endRestart.hidden = false;
         this.ui.endRestart.textContent = "Replay this level";
         this.ui.endMenu.hidden = finalLevel;
       } else {
-        this.ui.endEyebrow.textContent = "THE LAST DROP FALLS";
+        this.ui.endEyebrow.textContent = "THE MEASURE RUNS DRY";
         this.ui.endTitle.textContent = "The kiln grows quiet.";
         this.ui.endCopy.textContent = this.lives <= 0
-          ? `The keeper could not withstand the embers. You gathered ${this.water} of ${level.targetWater} drops in level ${this.levelIndex + 1}.`
-          : `The water ran out of time. You gathered ${this.water} of ${level.targetWater} drops in level ${this.levelIndex + 1}.`;
+          ? `The keeper could not withstand the embers. The vessel reached ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`
+          : `The water ran out of time. The vessel reached ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`;
         this.ui.endPrimaryLabel.textContent = "Restart this level";
         this.ui.endRestart.hidden = true;
         this.ui.endMenu.hidden = false;
@@ -359,7 +386,7 @@
 
     updateHud() {
       const level = this.currentLevel();
-      this.ui.water.textContent = String(this.water);
+      this.ui.water.textContent = String(Math.floor(this.water));
       this.ui.waterTarget.textContent = String(level.targetWater);
       this.ui.waterFill.style.width = `${Math.min(100, this.water / level.targetWater * 100)}%`;
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
@@ -403,6 +430,8 @@
       this.timeLeft -= dt;
       this.updatePlayer(dt);
       this.player.invulnerable = Math.max(0, this.player.invulnerable - dt);
+      this.updateSiphon(dt);
+      if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
 
       this.spawnClock -= dt;
       if (this.spawnClock <= 0) {
@@ -416,15 +445,7 @@
         item.rotation += item.spin * dt;
         if (this.intersectsPlayer(item)) {
           item.caught = true;
-          if (item.type === "water") {
-            this.water += 1;
-            this.burst(item.x, item.y, "#a2d4d0", 10);
-            if (this.water >= this.currentLevel().targetWater) {
-              this.updateHud();
-              this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
-              break;
-            }
-          } else if (this.player.invulnerable <= 0) {
+          if (this.player.invulnerable <= 0) {
             this.lives -= 1;
             this.flash = 1;
             this.player.invulnerable = 1.15;
@@ -451,6 +472,65 @@
         this.stateManager.transition(GAME_STATE.GAME_OVER);
       } else if (Math.floor(this.timeLeft) !== Math.floor(this.timeLeft + dt)) {
         this.updateHud();
+      }
+    }
+
+    isNearSiphonValve() {
+      const { valve } = this.environment.siphon;
+      const playerX = this.player.x + this.player.width / 2;
+      const playerY = this.player.y + this.player.height / 2;
+      return Math.hypot(playerX - valve.x, playerY - valve.y) <= valve.radius;
+    }
+
+    toggleSiphonValve() {
+      if (!this.isNearSiphonValve()) {
+        this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVE";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      if (!this.valveOpen && (this.sourceWater <= 0 || this.water >= this.currentLevel().targetWater)) {
+        this.valveNotice = "THE SOURCE IS EMPTY";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      this.valveOpen = !this.valveOpen;
+      this.valveNotice = this.valveOpen ? "SIPHON OPEN · WATER FLOWING" : "SIPHON CLOSED · FLOW STOPPED";
+      this.valveNoticeTime = 1.6;
+    }
+
+    updateSiphon(dt) {
+      this.updateValveHint(dt);
+      if (!this.valveOpen) return;
+
+      const level = this.currentLevel();
+      const remaining = level.targetWater - this.water;
+      const transferred = Math.min(level.flowRate * dt, this.sourceWater, remaining);
+      if (transferred <= 0) {
+        this.valveOpen = false;
+        return;
+      }
+      this.water += transferred;
+      this.sourceWater -= transferred;
+      this.updateHud();
+      if (this.water >= level.targetWater) {
+        this.water = level.targetWater;
+        this.sourceWater = 0;
+        this.valveOpen = false;
+        this.updateHud();
+        this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
+      }
+    }
+
+    updateValveHint(dt) {
+      if (this.valveNoticeTime > 0) {
+        this.valveNoticeTime = Math.max(0, this.valveNoticeTime - dt);
+        this.ui.status.textContent = this.valveNotice;
+      } else if (this.isNearSiphonValve()) {
+        this.ui.status.textContent = this.valveOpen ? "PRESS E TO CLOSE THE VALVE" : "PRESS E TO OPEN THE VALVE";
+      } else if (this.valveOpen) {
+        this.ui.status.textContent = `SIPHON OPEN · ${Math.floor(this.water)}%`;
+      } else {
+        this.ui.status.textContent = "FIND THE BRONZE VALVE";
       }
     }
 
@@ -532,14 +612,13 @@
     spawnItem() {
       const level = this.currentLevel();
       const hazardChance = Math.min(.44, level.hazardChance + this.elapsed * .002);
-      const type = Math.random() < hazardChance ? "ember" : "water";
+      if (Math.random() >= hazardChance) return;
       const margin = Math.min(90, this.width * .12);
       this.items.push({
-        type,
         x: margin + Math.random() * Math.max(1, this.width - margin * 2),
         y: 112 + Math.random() * Math.min(55, this.height * .08),
-        radius: type === "water" ? 7 : 9,
-        speed: (type === "water" ? level.waterSpeed : level.emberSpeed) + Math.min(115, this.elapsed * 1.8) + Math.random() * 35,
+        radius: 9,
+        speed: level.emberSpeed + Math.min(115, this.elapsed * 1.8) + Math.random() * 35,
         rotation: Math.random() * TAU,
         spin: (Math.random() - .5) * 2.8,
         caught: false
@@ -549,8 +628,7 @@
     resolveGroundCollision(item) {
       if (item.y + item.radius < this.environment.groundY) return false;
       item.caught = true;
-      const color = item.type === "water" ? "#8fc7c4" : "#e58b50";
-      this.burst(item.x, this.environment.groundY - 2, color, 5);
+      this.burst(item.x, this.environment.groundY - 2, "#e58b50", 5);
       return true;
     }
 
@@ -625,6 +703,7 @@
       this.drawKilnFloor(h);
       this.drawFurnace(time);
       this.drawPlatformPottery(time);
+      this.drawSiphonMechanism(time);
 
       const vignette = ctx.createRadialGradient(w / 2, h * .48, Math.min(w, h) * .17, w / 2, h * .48, Math.max(w, h) * .76);
       vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
@@ -867,6 +946,236 @@
       this.drawStorageVessel(this.width - spacing, vesselY, .78, time);
     }
 
+    drawSiphonMechanism(time) {
+      const ctx = this.ctx;
+      const siphon = this.environment.siphon;
+      const { source, valve, vessel } = siphon;
+      const sourceWidth = Math.min(78, Math.max(60, this.width * .075));
+      const sourceHeight = 38;
+      const sourceBottom = source.y + sourceHeight;
+      const vesselTop = vessel.y - vessel.height + 8;
+      const animated = this.stateManager.is(GAME_STATE.PLAYING) && !this.reduceMotion;
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(70, 50, 36, .95)";
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(source.x, sourceBottom);
+      ctx.lineTo(source.x, valve.y - 15);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(184, 137, 88, .8)";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(source.x - 2, sourceBottom + 2);
+      ctx.lineTo(source.x - 2, valve.y - 16);
+      ctx.stroke();
+      ctx.strokeStyle = this.valveOpen ? "rgba(133, 197, 190, .8)" : "rgba(115, 86, 59, .8)";
+      ctx.lineWidth = 2;
+      for (let clampY = sourceBottom + 40; clampY < valve.y - 30; clampY += 76) {
+        ctx.beginPath();
+        ctx.moveTo(source.x - 7, clampY);
+        ctx.lineTo(source.x + 7, clampY);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      this.drawSiphonSource(source.x, source.y, sourceWidth, sourceHeight, time, animated);
+      this.drawSiphonValve(valve.x, valve.y, time, animated);
+      if (this.valveOpen) this.drawSiphonStream(valve.x, valve.y + 16, vesselTop, time, animated);
+      this.drawSiphonVessel(vessel.x, vessel.y, vessel.width, vessel.height, time, animated);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = "8px 'DM Mono', monospace";
+      ctx.letterSpacing = "1px";
+      ctx.fillStyle = this.isNearSiphonValve() ? "#f0d7b1" : "rgba(219, 180, 136, .72)";
+      const valvePrompt = this.isNearSiphonValve()
+        ? `E · ${this.valveOpen ? "CLOSE" : "OPEN"}`
+        : this.valveOpen ? "FLOWING" : "VALVE";
+      ctx.fillText(valvePrompt, valve.x, valve.y - 23);
+      ctx.restore();
+    }
+
+    drawSiphonSource(x, y, width, height, time, animated) {
+      const ctx = this.ctx;
+      ctx.save();
+      const sourceFill = this.sourceWater / this.currentLevel().sourceCapacity;
+      const tank = ctx.createLinearGradient(x - width / 2, y, x + width / 2, y + height);
+      tank.addColorStop(0, "#c09161");
+      tank.addColorStop(.22, "#765239");
+      tank.addColorStop(1, "#38271f");
+      ctx.fillStyle = tank;
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2, y, width, height, 5);
+      ctx.fill();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2 + 5, y + 5, width - 10, height - 10, 3);
+      ctx.clip();
+      const liquidHeight = Math.max(0, height - 10) * sourceFill;
+      if (liquidHeight > 0) {
+        const water = ctx.createLinearGradient(0, y + height - liquidHeight, 0, y + height);
+        water.addColorStop(0, "rgba(156, 211, 199, .88)");
+        water.addColorStop(1, "rgba(59, 126, 128, .95)");
+        ctx.fillStyle = water;
+        ctx.fillRect(x - width / 2 + 5, y + height - 5 - liquidHeight, width - 10, liquidHeight);
+        ctx.globalAlpha = .76;
+        ctx.fillStyle = "#b8e3d8";
+        ctx.beginPath();
+        ctx.ellipse(x, y + height - 5 - liquidHeight, width * .38, 2.5, 0, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.strokeStyle = "rgba(232, 191, 142, .75)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2, y, width, height, 5);
+      ctx.stroke();
+      ctx.fillStyle = "#b88b5d";
+      ctx.fillRect(x - width * .4, y - 3, width * .8, 4);
+      ctx.fillStyle = "rgba(227, 188, 144, .72)";
+      ctx.font = "7px 'DM Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("SOURCE", x, y - 9);
+      if (animated && this.valveOpen) {
+        ctx.globalAlpha = .7 + Math.sin(time * 3) * .2;
+        ctx.fillStyle = "#b5e5dc";
+        ctx.beginPath();
+        ctx.arc(x + width * .33, y + height * .35, 1.8, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawSiphonValve(x, y, time, animated) {
+      const ctx = this.ctx;
+      const glow = this.valveOpen ? (animated ? .55 + Math.sin(time * 4) * .12 : .5) : .15;
+      ctx.save();
+      ctx.shadowColor = this.valveOpen ? "rgba(127, 207, 194, .8)" : "rgba(202, 143, 83, .4)";
+      ctx.shadowBlur = this.valveOpen ? 15 : 7;
+      ctx.strokeStyle = this.valveOpen ? "#91c9c0" : "#b38a5a";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x, y, 13, 0, TAU);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      for (let spoke = 0; spoke < 6; spoke += 1) {
+        const angle = spoke * TAU / 6 + (this.valveOpen && animated ? time * .24 : 0);
+        ctx.beginPath();
+        ctx.moveTo(x + Math.cos(angle) * 4, y + Math.sin(angle) * 4);
+        ctx.lineTo(x + Math.cos(angle) * 11, y + Math.sin(angle) * 11);
+        ctx.stroke();
+      }
+      ctx.fillStyle = this.valveOpen ? `rgba(148, 213, 203, ${glow})` : "#79583b";
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawSiphonStream(x, startY, endY, time, animated) {
+      const ctx = this.ctx;
+      const streamTime = animated ? time : 0;
+      const sway = animated ? Math.sin(time * 5) * 2.2 : 0;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.shadowColor = "rgba(106, 211, 202, .85)";
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = "rgba(96, 191, 189, .78)";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(x, startY);
+      ctx.bezierCurveTo(x + sway, startY + (endY - startY) * .34, x - sway, startY + (endY - startY) * .72, x, endY);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(203, 240, 218, .92)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 1, startY + 2);
+      ctx.bezierCurveTo(x + sway - 1, startY + (endY - startY) * .34, x - sway - 1, startY + (endY - startY) * .72, x - 1, endY - 2);
+      ctx.stroke();
+      for (let drop = 0; drop < 6; drop += 1) {
+        const progress = (streamTime * 1.15 + drop / 6) % 1;
+        const dropY = startY + progress * (endY - startY);
+        const dropX = x + Math.sin(progress * Math.PI * 2 + streamTime * 2) * 2.5;
+        ctx.fillStyle = "rgba(180, 231, 220, .96)";
+        ctx.beginPath();
+        ctx.ellipse(dropX, dropY, 1.5, 2.5, 0, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawSiphonVessel(x, groundY, width, height, time, animated) {
+      const ctx = this.ctx;
+      ctx.save();
+      const top = groundY - height;
+      const half = width / 2;
+      const fill = this.water / this.currentLevel().targetWater;
+      const waterHeight = Math.max(0, height - 18) * fill;
+      const surfaceY = groundY - 8 - waterHeight;
+      const clay = ctx.createLinearGradient(x - half, 0, x + half, 0);
+      clay.addColorStop(0, "#492b21");
+      clay.addColorStop(.25, "#a46140");
+      clay.addColorStop(.52, "#ce9360");
+      clay.addColorStop(.78, "#844b33");
+      clay.addColorStop(1, "#3b251d");
+      ctx.fillStyle = clay;
+      ctx.beginPath();
+      ctx.moveTo(x - half, top + 8);
+      ctx.quadraticCurveTo(x - half + 3, groundY - 5, x - half * .55, groundY - 2);
+      ctx.quadraticCurveTo(x, groundY + 3, x + half * .55, groundY - 2);
+      ctx.quadraticCurveTo(x + half - 3, groundY - 5, x + half, top + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x - half + 7, top + 9);
+      ctx.lineTo(x - half + 10, groundY - 9);
+      ctx.quadraticCurveTo(x, groundY - 5, x + half - 10, groundY - 9);
+      ctx.lineTo(x + half - 7, top + 9);
+      ctx.closePath();
+      ctx.clip();
+      if (waterHeight > 0) {
+        const liquid = ctx.createLinearGradient(0, surfaceY, 0, groundY);
+        liquid.addColorStop(0, "rgba(153, 217, 204, .92)");
+        liquid.addColorStop(.45, "rgba(81, 163, 160, .9)");
+        liquid.addColorStop(1, "rgba(43, 107, 111, .96)");
+        ctx.fillStyle = liquid;
+        ctx.fillRect(x - half, surfaceY, width, groundY - surfaceY);
+        ctx.fillStyle = "rgba(198, 238, 219, .84)";
+        ctx.beginPath();
+        ctx.ellipse(x, surfaceY + (animated ? Math.sin(time * 3) * 1.3 : 0), half * .72, 3.2, 0, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = "rgba(230, 184, 133, .84)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - half, top + 8);
+      ctx.quadraticCurveTo(x - half + 3, groundY - 5, x - half * .55, groundY - 2);
+      ctx.quadraticCurveTo(x, groundY + 3, x + half * .55, groundY - 2);
+      ctx.quadraticCurveTo(x + half - 3, groundY - 5, x + half, top + 8);
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(x, top + 8, half, 5, 0, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(241, 202, 154, .52)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(x, top + 8, half - 5, 2.5, 0, Math.PI, TAU);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(236, 190, 140, .75)";
+      ctx.fillRect(x - half * .58, groundY - 13, width * .16, 2);
+      ctx.fillRect(x + half * .42, groundY - 13, width * .16, 2);
+      ctx.restore();
+    }
+
     drawDecorativeVessel(x, platformY, scale, style) {
       const ctx = this.ctx;
       const height = 37 * scale;
@@ -1084,37 +1393,21 @@
         ctx.save();
         ctx.translate(item.x, item.y);
         ctx.rotate(item.rotation);
-        if (item.type === "water") {
-          ctx.shadowColor = "rgba(117, 204, 201, .8)";
-          ctx.shadowBlur = 16;
-          const gradient = ctx.createLinearGradient(0, -item.radius, 0, item.radius * 1.3);
-          gradient.addColorStop(0, "#d5eece");
-          gradient.addColorStop(.42, "#82c5c0");
-          gradient.addColorStop(1, "#497e84");
-          ctx.fillStyle = gradient;
-          ctx.beginPath();
-          ctx.moveTo(0, -item.radius * 1.4);
-          ctx.bezierCurveTo(item.radius * .7, -item.radius * .25, item.radius, item.radius * .25, item.radius * .7, item.radius * .8);
-          ctx.quadraticCurveTo(0, item.radius * 1.45, -item.radius * .7, item.radius * .8);
-          ctx.bezierCurveTo(-item.radius, item.radius * .25, -item.radius * .7, -item.radius * .25, 0, -item.radius * 1.4);
-          ctx.fill();
-        } else {
-          ctx.shadowColor = "rgba(237, 100, 43, .9)";
-          ctx.shadowBlur = 18;
-          ctx.fillStyle = "#ec8748";
-          ctx.beginPath();
-          ctx.moveTo(0, -item.radius * 1.45);
-          ctx.lineTo(item.radius * .72, -item.radius * .1);
-          ctx.lineTo(item.radius * .45, item.radius * .8);
-          ctx.lineTo(-item.radius * .42, item.radius * .8);
-          ctx.lineTo(-item.radius * .72, -item.radius * .1);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = "#ffd08a";
-          ctx.beginPath();
-          ctx.arc(0, 1, 2, 0, TAU);
-          ctx.fill();
-        }
+        ctx.shadowColor = "rgba(237, 100, 43, .9)";
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = "#ec8748";
+        ctx.beginPath();
+        ctx.moveTo(0, -item.radius * 1.45);
+        ctx.lineTo(item.radius * .72, -item.radius * .1);
+        ctx.lineTo(item.radius * .45, item.radius * .8);
+        ctx.lineTo(-item.radius * .42, item.radius * .8);
+        ctx.lineTo(-item.radius * .72, -item.radius * .1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#ffd08a";
+        ctx.beginPath();
+        ctx.arc(0, 1, 2, 0, TAU);
+        ctx.fill();
         ctx.restore();
       }
     }
