@@ -179,11 +179,14 @@ kbd { padding: 2px 5px; border: 1px solid rgba(204, 169, 123, .28); color: #e6d4
 }
 .primary-button:hover { background: #e2a36e; transform: translateY(-2px); }
 .primary-button span { font-size: 16px; }
+.primary-button .button-label { font-size: 12px; }
 .fine-print { display: block; margin-top: 21px; color: #846e59; font-size: 8px; }
 .compact-card { width: min(100%, 410px); }
 .compact-card .intro-copy { margin-bottom: 27px; }
 .text-button { display: block; margin: 17px auto 0; border: 0; color: #a89175; background: none; font-size: 12px; cursor: pointer; }
+.text-button[hidden] { display: none; }
 .text-button:hover { color: var(--cream); }
+.end-actions { display: grid; justify-items: center; gap: 3px; }
 .status-note {
   position: absolute; z-index: 1; bottom: 38px; left: 50%; transform: translateX(-50%);
   color: rgba(226, 200, 163, .5); white-space: nowrap; font-size: 8px;

@@ -1,10 +1,71 @@
 (() => {
   "use strict";
 
-  const TARGET_WATER = 18;
-  const START_TIME = 75;
   const START_LIVES = 3;
   const TAU = Math.PI * 2;
+  const GAME_STATE = Object.freeze({
+    MENU: "MENU",
+    PLAYING: "PLAYING",
+    PAUSED: "PAUSED",
+    LEVEL_COMPLETE: "LEVEL_COMPLETE",
+    GAME_OVER: "GAME_OVER"
+  });
+  const LEVELS = Object.freeze([
+    {
+      name: "THE FIRST FIRING",
+      targetWater: 18,
+      duration: 75,
+      spawnBase: .9,
+      spawnMinimum: .43,
+      spawnJitter: .24,
+      hazardChance: .2,
+      waterSpeed: 145,
+      emberSpeed: 190,
+      extraPlatforms: false
+    },
+    {
+      name: "THE BRONZE TEMPERING",
+      targetWater: 22,
+      duration: 80,
+      spawnBase: .72,
+      spawnMinimum: .37,
+      spawnJitter: .2,
+      hazardChance: .3,
+      waterSpeed: 175,
+      emberSpeed: 225,
+      extraPlatforms: true
+    }
+  ]);
+  const ALLOWED_TRANSITIONS = Object.freeze({
+    MENU: [GAME_STATE.PLAYING],
+    PLAYING: [GAME_STATE.PAUSED, GAME_STATE.LEVEL_COMPLETE, GAME_STATE.GAME_OVER, GAME_STATE.MENU],
+    PAUSED: [GAME_STATE.PLAYING, GAME_STATE.MENU],
+    LEVEL_COMPLETE: [GAME_STATE.PLAYING, GAME_STATE.MENU],
+    GAME_OVER: [GAME_STATE.PLAYING, GAME_STATE.MENU]
+  });
+
+  class GameStateManager {
+    constructor(onTransition) {
+      this.current = GAME_STATE.MENU;
+      this.onTransition = onTransition;
+    }
+
+    is(state) {
+      return this.current === state;
+    }
+
+    transition(next) {
+      if (this.current === next) return;
+      if (!Object.values(GAME_STATE).includes(next)) {
+        throw new Error(`Unknown game state: ${next}`);
+      }
+      if (!ALLOWED_TRANSITIONS[this.current].includes(next)) {
+        throw new Error(`Invalid game state transition: ${this.current} -> ${next}`);
+      }
+      this.current = next;
+      this.onTransition(next);
+    }
+  }
 
   class CeramicClepsydra {
     constructor() {
@@ -19,13 +80,19 @@
         settings: document.getElementById("settings-screen"),
         pause: document.getElementById("pause-screen"),
         end: document.getElementById("end-screen"),
+        levelLabel: document.getElementById("level-label"),
         water: document.getElementById("water-count"),
+        waterTarget: document.getElementById("water-target"),
         waterFill: document.getElementById("water-fill"),
         time: document.getElementById("time-count"),
         lives: document.getElementById("lives-count"),
         endEyebrow: document.getElementById("end-eyebrow"),
         endTitle: document.getElementById("end-title"),
         endCopy: document.getElementById("end-copy"),
+        endPrimary: document.getElementById("end-primary-button"),
+        endPrimaryLabel: document.getElementById("end-primary-label"),
+        endRestart: document.getElementById("end-restart-button"),
+        endMenu: document.getElementById("end-menu-button"),
         pauseButton: document.getElementById("pause-button"),
         reducedMotion: document.getElementById("reduced-motion"),
         status: document.getElementById("status-note"),
@@ -35,14 +102,15 @@
       this.width = 0;
       this.height = 0;
       this.dpr = 1;
-      this.phase = "ready";
+      this.menuView = "main";
+      this.levelIndex = 0;
       this.keys = new Set();
       this.items = [];
       this.particles = [];
       this.ambient = [];
       this.water = 0;
       this.lives = START_LIVES;
-      this.timeLeft = START_TIME;
+      this.timeLeft = LEVELS[0].duration;
       this.spawnClock = 0;
       this.elapsed = 0;
       this.flash = 0;
@@ -55,11 +123,13 @@
       this.environment = { left: 12, right: 12, groundY: 0, platforms: [] };
       this.reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.ui.reducedMotion.checked = this.reduceMotion;
+      this.stateManager = new GameStateManager(() => this.renderState());
 
       this.bindEvents();
       this.resize();
       this.makeAmbient();
       this.updateHud();
+      this.renderState();
       this.frame = this.frame.bind(this);
       requestAnimationFrame(this.frame);
     }
@@ -69,7 +139,7 @@
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) event.preventDefault();
-        if ((key === "w" || event.code === "Space") && !event.repeat && this.phase === "running") {
+        if ((key === "w" || event.code === "Space") && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.player.jumpBuffer = .16;
         }
         this.keys.add(key);
@@ -78,26 +148,29 @@
       window.addEventListener("keyup", (event) => {
         const key = event.key.toLowerCase();
         this.keys.delete(key);
-        if ((key === "w" || event.code === "Space") && this.player.vy < -140) {
+        if (this.stateManager.is(GAME_STATE.PLAYING) &&
+            (key === "w" || event.code === "Space") && this.player.vy < -140) {
           this.player.vy *= .55;
         }
       });
       window.addEventListener("blur", () => {
-        this.keys.clear();
-        if (this.phase === "running") this.setPhase("paused");
+        this.pause();
       });
 
-      document.getElementById("start-button").addEventListener("click", () => this.start());
-      document.getElementById("how-to-button").addEventListener("click", () => this.setPhase("how-to"));
-      document.getElementById("settings-button").addEventListener("click", () => this.setPhase("settings"));
-      document.getElementById("how-to-back-button").addEventListener("click", () => this.setPhase("ready"));
-      document.getElementById("settings-back-button").addEventListener("click", () => this.setPhase("ready"));
+      document.getElementById("start-button").addEventListener("click", () => this.startNewGame());
+      document.getElementById("how-to-button").addEventListener("click", () => this.setMenuView("how-to"));
+      document.getElementById("settings-button").addEventListener("click", () => this.setMenuView("settings"));
+      document.getElementById("how-to-back-button").addEventListener("click", () => this.setMenuView("main"));
+      document.getElementById("settings-back-button").addEventListener("click", () => this.setMenuView("main"));
       this.ui.reducedMotion.addEventListener("change", () => {
         this.reduceMotion = this.ui.reducedMotion.checked;
       });
-      document.getElementById("resume-button").addEventListener("click", () => this.setPhase("running"));
-      document.getElementById("restart-button").addEventListener("click", () => this.start());
-      document.getElementById("play-again-button").addEventListener("click", () => this.start());
+      document.getElementById("resume-button").addEventListener("click", () => this.stateManager.transition(GAME_STATE.PLAYING));
+      document.getElementById("restart-button").addEventListener("click", () => this.restartLevel());
+      document.getElementById("pause-menu-button").addEventListener("click", () => this.returnToMenu());
+      this.ui.endPrimary.addEventListener("click", () => this.handleEndPrimaryAction());
+      this.ui.endRestart.addEventListener("click", () => this.restartLevel());
+      this.ui.endMenu.addEventListener("click", () => this.returnToMenu());
       this.ui.pauseButton.addEventListener("click", () => this.togglePause());
     }
 
@@ -110,7 +183,7 @@
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       this.layoutEnvironment();
       this.player.x = this.clamp(this.player.x || (this.width - this.player.width) / 2, this.environment.left, this.environment.right - this.player.width);
-      if (this.phase !== "running" || this.player.grounded) {
+      if (!this.stateManager.is(GAME_STATE.PLAYING) || this.player.grounded) {
         this.player.y = this.environment.groundY - this.player.height;
         this.player.vy = 0;
         this.player.grounded = true;
@@ -126,17 +199,24 @@
       const shelfWidth = Math.min(142, Math.max(44, this.width * .13));
       const upperY = Math.max(150, Math.min(this.height * .45, this.height - 240));
       const lowerY = Math.max(upperY + 70, Math.min(this.height * .67, this.height - 155));
+      const platforms = [upperY, lowerY].flatMap((y, index) => {
+        const width = shelfWidth * (index === 0 ? .78 : 1);
+        return [
+          { x: 0, y, width, height: 15, side: "left" },
+          { x: this.width - width, y, width, height: 15, side: "right" }
+        ];
+      });
+      if (this.currentLevel().extraPlatforms) {
+        platforms.push(
+          { x: this.width * .2, y: this.height * .55, width: this.width * .2, height: 15, side: "center" },
+          { x: this.width * .6, y: this.height * .38, width: this.width * .18, height: 15, side: "center" }
+        );
+      }
       this.environment = {
         left: 12,
         right: this.width - 12,
         groundY: this.height - 58,
-        platforms: [upperY, lowerY].flatMap((y, index) => {
-          const width = shelfWidth * (index === 0 ? .78 : 1);
-          return [
-            { x: 0, y, width, height: 15, side: "left" },
-            { x: this.width - width, y, width, height: 15, side: "right" }
-          ];
-        })
+        platforms
       };
     }
 
@@ -152,14 +232,34 @@
       }));
     }
 
-    start() {
-      this.water = 0;
+    currentLevel() {
+      return LEVELS[this.levelIndex];
+    }
+
+    startNewGame() {
       this.lives = START_LIVES;
-      this.timeLeft = START_TIME;
-      this.spawnClock = .7;
+      this.loadLevel(0, false);
+    }
+
+    restartLevel() {
+      this.loadLevel(this.levelIndex, true);
+    }
+
+    loadLevel(index, resetLives) {
+      if (!Number.isInteger(index) || index < 0 || index >= LEVELS.length) {
+        throw new RangeError(`Unknown level index: ${index}`);
+      }
+      this.levelIndex = index;
+      this.layoutEnvironment();
+      this.water = 0;
+      if (resetLives) this.lives = START_LIVES;
+      const level = this.currentLevel();
+      this.timeLeft = level.duration;
+      this.spawnClock = level.spawnBase * .7;
       this.elapsed = 0;
       this.items = [];
       this.particles = [];
+      this.keys.clear();
       this.player.x = (this.width - this.player.width) / 2;
       this.player.y = this.environment.groundY - this.player.height;
       this.player.vx = 0;
@@ -171,43 +271,99 @@
       this.player.jumpBuffer = 0;
       this.player.coyoteTime = .12;
       this.player.invulnerable = 0;
-      this.setPhase("running");
+      this.flash = 0;
+      this.stateManager.transition(GAME_STATE.PLAYING);
       this.updateHud();
     }
 
-    setPhase(phase) {
-      this.phase = phase;
-      this.ui.start.hidden = phase !== "ready";
-      this.ui.howTo.hidden = phase !== "how-to";
-      this.ui.settings.hidden = phase !== "settings";
-      this.ui.pause.hidden = phase !== "paused";
-      this.ui.end.hidden = phase !== "won" && phase !== "lost";
-      this.ui.hud.hidden = phase === "ready" || phase === "how-to" || phase === "settings";
-      this.ui.footer.hidden = ["ready", "how-to", "settings", "running"].includes(phase);
-      this.ui.status.hidden = phase !== "running";
-      if (phase === "won" || phase === "lost") this.showResult(phase);
+    setMenuView(view) {
+      if (!["main", "how-to", "settings"].includes(view)) {
+        throw new Error(`Unknown menu view: ${view}`);
+      }
+      this.menuView = view;
+      this.renderState();
+    }
+
+    returnToMenu() {
+      this.menuView = "main";
+      this.keys.clear();
+      this.stateManager.transition(GAME_STATE.MENU);
+    }
+
+    continueToNextLevel() {
+      if (!this.stateManager.is(GAME_STATE.LEVEL_COMPLETE) || this.levelIndex >= LEVELS.length - 1) return;
+      this.loadLevel(this.levelIndex + 1, false);
+    }
+
+    handleEndPrimaryAction() {
+      if (this.stateManager.is(GAME_STATE.LEVEL_COMPLETE)) {
+        if (this.levelIndex < LEVELS.length - 1) this.continueToNextLevel();
+        else this.returnToMenu();
+      } else if (this.stateManager.is(GAME_STATE.GAME_OVER)) {
+        this.restartLevel();
+      }
+    }
+
+    renderState() {
+      const state = this.stateManager.current;
+      const inMenu = state === GAME_STATE.MENU;
+      this.ui.start.hidden = !inMenu || this.menuView !== "main";
+      this.ui.howTo.hidden = !inMenu || this.menuView !== "how-to";
+      this.ui.settings.hidden = !inMenu || this.menuView !== "settings";
+      this.ui.pause.hidden = state !== GAME_STATE.PAUSED;
+      this.ui.end.hidden = state !== GAME_STATE.LEVEL_COMPLETE && state !== GAME_STATE.GAME_OVER;
+      this.ui.hud.hidden = inMenu;
+      this.ui.pauseButton.hidden = state !== GAME_STATE.PLAYING;
+      this.ui.footer.hidden = inMenu || state === GAME_STATE.PLAYING;
+      this.ui.status.hidden = state !== GAME_STATE.PLAYING;
+      if (state === GAME_STATE.LEVEL_COMPLETE || state === GAME_STATE.GAME_OVER) this.showResult();
     }
 
     togglePause() {
-      if (this.phase === "running") this.setPhase("paused");
-      else if (this.phase === "paused") this.setPhase("running");
+      if (this.stateManager.is(GAME_STATE.PLAYING)) this.pause();
+      else if (this.stateManager.is(GAME_STATE.PAUSED)) this.stateManager.transition(GAME_STATE.PLAYING);
     }
 
-    showResult(result) {
-      const won = result === "won";
-      this.ui.endEyebrow.textContent = won ? "THE WATER CLOCK ENDURES" : "THE LAST DROP FALLS";
-      this.ui.endTitle.textContent = won ? "Time is yours." : "The kiln grows quiet.";
-      this.ui.endCopy.textContent = won
-        ? `You gathered all ${TARGET_WATER} drops with ${Math.ceil(this.timeLeft)} seconds to spare. The old clock keeps its measure.`
-        : this.lives <= 0
-          ? `The keeper could not withstand the embers. You gathered ${this.water} of ${TARGET_WATER} drops.`
-          : `The water ran out of time. You gathered ${this.water} of ${TARGET_WATER} drops.`;
+    pause() {
+      if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
+      this.keys.clear();
+      this.player.jumpBuffer = 0;
+      this.stateManager.transition(GAME_STATE.PAUSED);
+    }
+
+    showResult() {
+      const level = this.currentLevel();
+      const completed = this.stateManager.is(GAME_STATE.LEVEL_COMPLETE);
+      const finalLevel = this.levelIndex === LEVELS.length - 1;
+      if (completed) {
+        this.ui.endEyebrow.textContent = finalLevel ? "THE KILN'S LAST MEASURE" : "THE FIRST FIRING ENDURES";
+        this.ui.endTitle.textContent = finalLevel ? "Both fires are tended." : `Level ${this.levelIndex + 1} complete.`;
+        this.ui.endCopy.textContent = finalLevel
+          ? `You gathered every drop across both levels. The clepsydra keeps its measure.`
+          : `You gathered ${level.targetWater} drops. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
+        this.ui.endPrimaryLabel.textContent = finalLevel ? "Return to the kiln" : `Continue to level ${this.levelIndex + 2}`;
+        this.ui.endRestart.hidden = false;
+        this.ui.endRestart.textContent = "Replay this level";
+        this.ui.endMenu.hidden = finalLevel;
+      } else {
+        this.ui.endEyebrow.textContent = "THE LAST DROP FALLS";
+        this.ui.endTitle.textContent = "The kiln grows quiet.";
+        this.ui.endCopy.textContent = this.lives <= 0
+          ? `The keeper could not withstand the embers. You gathered ${this.water} of ${level.targetWater} drops in level ${this.levelIndex + 1}.`
+          : `The water ran out of time. You gathered ${this.water} of ${level.targetWater} drops in level ${this.levelIndex + 1}.`;
+        this.ui.endPrimaryLabel.textContent = "Restart this level";
+        this.ui.endRestart.hidden = true;
+        this.ui.endMenu.hidden = false;
+      }
     }
 
     updateHud() {
+      const level = this.currentLevel();
       this.ui.water.textContent = String(this.water);
-      this.ui.waterFill.style.width = `${Math.min(100, this.water / TARGET_WATER * 100)}%`;
+      this.ui.waterTarget.textContent = String(level.targetWater);
+      this.ui.waterFill.style.width = `${Math.min(100, this.water / level.targetWater * 100)}%`;
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
+      this.ui.levelLabel.textContent = `LEVEL ${this.levelIndex + 1} · ${level.name.replace("THE ", "")}`;
       this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
       this.ui.lives.setAttribute("aria-label", `${this.lives} keeper lives`);
     }
@@ -232,6 +388,8 @@
         }
       }
 
+      if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
+
       this.particles = this.particles.filter((particle) => {
         particle.x += particle.vx * dt;
         particle.y += particle.vy * dt;
@@ -240,7 +398,6 @@
         return particle.life > 0;
       });
       if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.8);
-      if (this.phase !== "running") return;
 
       this.elapsed += dt;
       this.timeLeft -= dt;
@@ -250,7 +407,8 @@
       this.spawnClock -= dt;
       if (this.spawnClock <= 0) {
         this.spawnItem();
-        this.spawnClock = Math.max(.43, .9 - this.elapsed * .004) + Math.random() * .24;
+        const level = this.currentLevel();
+        this.spawnClock = Math.max(level.spawnMinimum, level.spawnBase - this.elapsed * .004) + Math.random() * level.spawnJitter;
       }
 
       for (const item of this.items) {
@@ -261,9 +419,9 @@
           if (item.type === "water") {
             this.water += 1;
             this.burst(item.x, item.y, "#a2d4d0", 10);
-            if (this.water >= TARGET_WATER) {
+            if (this.water >= this.currentLevel().targetWater) {
               this.updateHud();
-              this.setPhase("won");
+              this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
               break;
             }
           } else if (this.player.invulnerable <= 0) {
@@ -277,7 +435,7 @@
             this.burst(item.x, item.y, "#e07b43", 15);
             if (this.lives <= 0) {
               this.updateHud();
-              this.setPhase("lost");
+              this.stateManager.transition(GAME_STATE.GAME_OVER);
               break;
             }
           }
@@ -287,10 +445,10 @@
         this.resolveGroundCollision(item);
       }
       this.items = this.items.filter((item) => !item.caught);
-      if (this.timeLeft <= 0 && this.phase === "running") {
+      if (this.timeLeft <= 0 && this.stateManager.is(GAME_STATE.PLAYING)) {
         this.timeLeft = 0;
         this.updateHud();
-        this.setPhase("lost");
+        this.stateManager.transition(GAME_STATE.GAME_OVER);
       } else if (Math.floor(this.timeLeft) !== Math.floor(this.timeLeft + dt)) {
         this.updateHud();
       }
@@ -372,7 +530,8 @@
     }
 
     spawnItem() {
-      const hazardChance = Math.min(.38, .2 + this.elapsed * .002);
+      const level = this.currentLevel();
+      const hazardChance = Math.min(.44, level.hazardChance + this.elapsed * .002);
       const type = Math.random() < hazardChance ? "ember" : "water";
       const margin = Math.min(90, this.width * .12);
       this.items.push({
@@ -380,7 +539,7 @@
         x: margin + Math.random() * Math.max(1, this.width - margin * 2),
         y: 112 + Math.random() * Math.min(55, this.height * .08),
         radius: type === "water" ? 7 : 9,
-        speed: (type === "water" ? 145 : 190) + Math.min(115, this.elapsed * 1.8) + Math.random() * 35,
+        speed: (type === "water" ? level.waterSpeed : level.emberSpeed) + Math.min(115, this.elapsed * 1.8) + Math.random() * 35,
         rotation: Math.random() * TAU,
         spin: (Math.random() - .5) * 2.8,
         caught: false
