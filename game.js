@@ -15,6 +15,8 @@
       this.ui = {
         hud: document.getElementById("hud"),
         start: document.getElementById("start-screen"),
+        howTo: document.getElementById("how-to-screen"),
+        settings: document.getElementById("settings-screen"),
         pause: document.getElementById("pause-screen"),
         end: document.getElementById("end-screen"),
         water: document.getElementById("water-count"),
@@ -25,6 +27,7 @@
         endTitle: document.getElementById("end-title"),
         endCopy: document.getElementById("end-copy"),
         pauseButton: document.getElementById("pause-button"),
+        reducedMotion: document.getElementById("reduced-motion"),
         status: document.getElementById("status-note"),
         footer: document.getElementById("footer-note")
       };
@@ -50,6 +53,7 @@
       this.bowlWidth = 112;
       this.bowlHeight = 42;
       this.reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.ui.reducedMotion.checked = this.reduceMotion;
 
       this.bindEvents();
       this.resize();
@@ -79,6 +83,13 @@
       });
 
       document.getElementById("start-button").addEventListener("click", () => this.start());
+      document.getElementById("how-to-button").addEventListener("click", () => this.setPhase("how-to"));
+      document.getElementById("settings-button").addEventListener("click", () => this.setPhase("settings"));
+      document.getElementById("how-to-back-button").addEventListener("click", () => this.setPhase("ready"));
+      document.getElementById("settings-back-button").addEventListener("click", () => this.setPhase("ready"));
+      this.ui.reducedMotion.addEventListener("change", () => {
+        this.reduceMotion = this.ui.reducedMotion.checked;
+      });
       document.getElementById("resume-button").addEventListener("click", () => this.setPhase("running"));
       document.getElementById("restart-button").addEventListener("click", () => this.start());
       document.getElementById("play-again-button").addEventListener("click", () => this.start());
@@ -126,10 +137,12 @@
     setPhase(phase) {
       this.phase = phase;
       this.ui.start.hidden = phase !== "ready";
+      this.ui.howTo.hidden = phase !== "how-to";
+      this.ui.settings.hidden = phase !== "settings";
       this.ui.pause.hidden = phase !== "paused";
       this.ui.end.hidden = phase !== "won" && phase !== "lost";
-      this.ui.hud.hidden = phase === "ready";
-      this.ui.footer.hidden = phase === "running";
+      this.ui.hud.hidden = phase === "ready" || phase === "how-to" || phase === "settings";
+      this.ui.footer.hidden = ["ready", "how-to", "settings", "running"].includes(phase);
       this.ui.status.hidden = phase !== "running";
       if (phase === "won" || phase === "lost") this.showResult(phase);
     }
@@ -168,8 +181,10 @@
 
     update(dt) {
       for (const mote of this.ambient) {
-        mote.y -= mote.speed * dt;
-        mote.sway += dt;
+        if (!this.reduceMotion) {
+          mote.y -= mote.speed * dt;
+          mote.sway += dt;
+        }
         if (mote.y < -4) {
           mote.y = this.height + 4;
           mote.x = Math.random() * this.width;
@@ -295,9 +310,10 @@
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
+      const furnacePulse = this.reduceMotion ? 0 : Math.sin(time * 1.5) * .045;
       const glow = ctx.createRadialGradient(w / 2, h * .72, 10, w / 2, h * .72, w * .62);
-      glow.addColorStop(0, "rgba(167, 73, 34, .23)");
-      glow.addColorStop(.48, "rgba(114, 48, 27, .1)");
+      glow.addColorStop(0, `rgba(167, 73, 34, ${.23 + furnacePulse})`);
+      glow.addColorStop(.48, `rgba(114, 48, 27, ${.1 + furnacePulse * .5})`);
       glow.addColorStop(1, "rgba(12, 9, 8, 0)");
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
@@ -330,7 +346,8 @@
       ctx.fillRect(0, 0, w, h);
 
       for (const mote of this.ambient) {
-        ctx.globalAlpha = mote.alpha * (.7 + Math.sin(time * 1.4 + mote.sway) * .3);
+        const shimmer = this.reduceMotion ? 1 : .7 + Math.sin(time * 1.4 + mote.sway) * .3;
+        ctx.globalAlpha = mote.alpha * shimmer;
         ctx.fillStyle = "#e89a5c";
         ctx.beginPath();
         ctx.arc(mote.x + Math.sin(mote.sway) * 7, mote.y, mote.size, 0, TAU);
@@ -472,9 +489,10 @@
       const ctx = this.ctx;
       const count = Math.max(4, Math.min(9, Math.round(this.width / 170)));
       const floorY = this.height - 59;
+      const animationTime = this.reduceMotion ? 0 : time;
       for (let i = 0; i < count; i += 1) {
         const x = (this.width / (count + 1)) * (i + 1);
-        const pulse = .55 + Math.sin(time * 2.4 + i * 1.7) * .2;
+        const pulse = .55 + Math.sin(animationTime * 2.4 + i * 1.7) * .2;
         const glow = ctx.createRadialGradient(x, floorY, 1, x, floorY, 46);
         glow.addColorStop(0, `rgba(208, 99, 48, ${pulse * .24})`);
         glow.addColorStop(1, "rgba(208, 99, 48, 0)");
@@ -492,7 +510,7 @@
       const x = this.playerX;
       const y = this.bowlY;
       const half = this.bowlWidth / 2;
-      const sway = this.phase === "running" ? Math.sin(time * 2.1) * 1.3 : 0;
+      const sway = this.phase === "running" && !this.reduceMotion ? Math.sin(time * 2.1) * 1.3 : 0;
       ctx.save();
       ctx.translate(x, y + sway);
       ctx.shadowColor = "rgba(202, 105, 53, .28)";
