@@ -20,7 +20,7 @@
       <div class="hud-stats">
         <div class="water-system" aria-label="Water vessel measurements">
           <div class="stat water-stat" id="source-water-stat">
-            <span class="stat-label">SOURCE</span>
+            <span class="stat-label">SOURCE NODE</span>
             <span class="stat-value water-readout"><span id="source-water-count">100</span><span class="stat-divider"> / <span id="source-water-target">25</span>%</span></span>
             <span class="water-meter" id="source-water-meter" role="meter" aria-label="Source vessel water level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="100 percent, excessive">
               <span class="water-track"><span id="source-water-fill"></span><i id="source-water-target-marker" aria-hidden="true"></i></span>
@@ -28,7 +28,7 @@
             <span class="water-status" id="source-water-status">EXCESSIVE</span>
           </div>
           <div class="stat water-stat" id="water-stat">
-            <span class="stat-label">RECEIVER</span>
+            <span class="stat-label">RECEIVER NODE</span>
             <span class="stat-value water-readout"><span id="water-count">0</span><span class="stat-divider"> / <span id="water-target">75</span>%</span></span>
             <span class="water-meter" id="water-meter" role="meter" aria-label="Receiver vessel water level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 percent, low">
               <span class="water-track"><span id="water-fill"></span><i id="water-target-marker" aria-hidden="true"></i></span>
@@ -47,6 +47,32 @@
       </div>
       <button class="pause-button" id="pause-button" type="button" aria-label="Pause game">Ⅱ</button>
     </header>
+
+    <aside class="level-guide" id="level-guide" aria-live="polite" hidden>
+      <div class="objective-card" id="objective-card">
+        <span class="eyebrow" id="objective-eyebrow">OBJECTIVE</span>
+        <ul class="objective-list">
+          <li class="objective-item" id="objective-balance" data-state="active">
+            <span class="objective-dot" aria-hidden="true"></span>
+            <span id="objective-balance-text">Balance both water nodes (Source 25% · Receiver 75%)</span>
+          </li>
+          <li class="objective-item" id="objective-exit" data-state="pending">
+            <span class="objective-dot" aria-hidden="true"></span>
+            <span id="objective-exit-text">Reach the open Ceramic Exit Gate</span>
+          </li>
+        </ul>
+      </div>
+      <div class="guide-card" id="guide-card">
+        <span class="eyebrow">TWO-NODE WATER MECHANISM</span>
+        <p class="guide-copy" id="guide-copy">Walk right to the Bronze Valve. Press <kbd>E</kbd> to flow water from Source to Receiver, then press <kbd>E</kbd> again when both meters match their targets.</p>
+        <div class="guide-controls">
+          <span><kbd>A</kbd> <kbd>D</kbd> Move</span>
+          <span><kbd>W</kbd> / <kbd>SPACE</kbd> Jump</span>
+          <span><kbd>E</kbd> Fill / Stop</span>
+          <span><kbd>Q</kbd> Return</span>
+        </div>
+      </div>
+    </aside>
 
     <div class="status-note" id="status-note" hidden>FIND THE BRONZE VALVE</div>
 
@@ -78,7 +104,7 @@
         <h2>How to play</h2>
         <p class="intro-copy">Guide the keeper to the siphon and balance both vessel targets before time runs out.</p>
         <div class="instruction-list">
-          <div><span class="instruction-mark water-mark" aria-hidden="true">E</span><p><b>Balance the connected vessels</b><br>Each vessel has its own target. Stand by the bronze valve and press <kbd>E</kbd> to transfer source water to the receiver; hold <kbd>Q</kbd> to return it. The ceramic gate opens automatically when both meters are within tolerance; there is no manual gate control.</p></div>
+          <div><span class="instruction-mark water-mark" aria-hidden="true">E</span><p><b>Balance the connected vessels</b><br>Each vessel has its own target. Stand by the bronze valve and press <kbd>E</kbd> to start or stop transferring source water to the receiver; hold <kbd>Q</kbd> to return excess water. Once both meters rest within tolerance, the ceramic exit gate opens—walk into the open gate to finish the level.</p></div>
           <div><span class="instruction-mark ember-mark" aria-hidden="true">✦</span><p><b>Keep clear of embers</b><br>Each cinder that reaches the keeper costs a life.</p></div>
           <div><span class="instruction-mark" aria-hidden="true">↔</span><p><b>Run and jump</b><br>Move with <kbd>A</kbd> / <kbd>D</kbd> or arrow keys. Jump with <kbd>W</kbd> or <kbd>SPACE</kbd>. Land on the stone shelves.</p></div>
         </div>
