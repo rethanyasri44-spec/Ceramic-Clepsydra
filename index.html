@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#110d0b">
-  <meta name="description" content="Open an ancient siphon, fill the clepsydra, and keep the kiln's embers at bay.">
+  <meta name="description" content="Balance two connected vessels through an ancient siphon while keeping the kiln's embers at bay.">
   <title>Ceramic Clepsydra</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -18,13 +18,23 @@
         <strong>Ceramic Clepsydra</strong>
       </div>
       <div class="hud-stats">
-        <div class="stat water-stat" id="water-stat">
-          <span class="stat-label">RECEIVING VESSEL</span>
-          <span class="stat-value water-readout"><span id="water-count">0</span><span class="stat-divider"> / <span id="water-target">75</span>%</span></span>
-          <span class="water-meter" role="meter" aria-label="Receiving vessel water level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 percent, low">
-            <span class="water-track"><span id="water-fill"></span><i id="water-target-marker" aria-hidden="true"></i></span>
-          </span>
-          <span class="water-status" id="water-status" aria-live="polite">LOW · FILL</span>
+        <div class="water-system" aria-label="Water vessel measurements">
+          <div class="stat water-stat" id="source-water-stat">
+            <span class="stat-label">SOURCE</span>
+            <span class="stat-value water-readout"><span id="source-water-count">100</span><span class="stat-divider"> / <span id="source-water-target">25</span>%</span></span>
+            <span class="water-meter" id="source-water-meter" role="meter" aria-label="Source vessel water level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="100 percent, excessive">
+              <span class="water-track"><span id="source-water-fill"></span><i id="source-water-target-marker" aria-hidden="true"></i></span>
+            </span>
+            <span class="water-status" id="source-water-status">EXCESSIVE</span>
+          </div>
+          <div class="stat water-stat" id="water-stat">
+            <span class="stat-label">RECEIVER</span>
+            <span class="stat-value water-readout"><span id="water-count">0</span><span class="stat-divider"> / <span id="water-target">75</span>%</span></span>
+            <span class="water-meter" id="water-meter" role="meter" aria-label="Receiver vessel water level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 percent, low">
+              <span class="water-track"><span id="water-fill"></span><i id="water-target-marker" aria-hidden="true"></i></span>
+            </span>
+            <span class="water-status" id="water-status">LOW</span>
+          </div>
         </div>
         <div class="stat">
           <span class="stat-label">REMAINING</span>
@@ -45,7 +55,7 @@
         <div class="menu-copy">
           <span class="eyebrow">A KILN-SIDE ARCADE · EST. BEFORE TIME</span>
           <h1 class="ceramic-title"><span>Ceramic</span><em>Clepsydra</em></h1>
-          <p class="menu-description">Keep the water clock alive.<br>Open the siphon. Tend the kiln.</p>
+          <p class="menu-description">Balance the water clock.<br>Open the siphon. Tend the kiln.</p>
           <div class="menu-rule"><span></span><i aria-hidden="true">✦</i><span></span></div>
           <span class="menu-caption">FIRED CLAY · RUNNING WATER · UNREPEATED TIME</span>
         </div>
@@ -66,9 +76,9 @@
       <div class="screen-card compact-card menu-panel">
         <span class="eyebrow">A MOMENT WITH THE KEEPER</span>
         <h2>How to play</h2>
-        <p class="intro-copy">The clepsydra is thirsty. Guide the keeper through the kiln and fill the vessel before time runs out.</p>
+        <p class="intro-copy">Guide the keeper to the siphon and balance both vessel targets before time runs out.</p>
         <div class="instruction-list">
-          <div><span class="instruction-mark water-mark" aria-hidden="true">E</span><p><b>Balance the connected vessels</b><br>Stand by the bronze valve. Press <kbd>E</kbd> to start or stop filling; hold <kbd>Q</kbd> to return water to the source. Stop when the receiving vessel is in the target band.</p></div>
+          <div><span class="instruction-mark water-mark" aria-hidden="true">E</span><p><b>Balance the connected vessels</b><br>Each vessel has its own target. Stand by the bronze valve and press <kbd>E</kbd> to transfer source water to the receiver; hold <kbd>Q</kbd> to return it. Balance both meters to finish.</p></div>
           <div><span class="instruction-mark ember-mark" aria-hidden="true">✦</span><p><b>Keep clear of embers</b><br>Each cinder that reaches the keeper costs a life.</p></div>
           <div><span class="instruction-mark" aria-hidden="true">↔</span><p><b>Run and jump</b><br>Move with <kbd>A</kbd> / <kbd>D</kbd> or arrow keys. Jump with <kbd>W</kbd> or <kbd>SPACE</kbd>. Land on the stone shelves.</p></div>
         </div>

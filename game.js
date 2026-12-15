@@ -13,6 +13,7 @@
   const LEVELS = Object.freeze([
     {
       name: "THE FIRST FIRING",
+      sourceTargetWater: 25,
       targetWater: 75,
       sourceCapacity: 100,
       flowRate: 2.5,
@@ -26,6 +27,7 @@
     },
     {
       name: "THE BRONZE TEMPERING",
+      sourceTargetWater: 25,
       targetWater: 75,
       sourceCapacity: 100,
       flowRate: 2.2,
@@ -83,10 +85,17 @@
         pause: document.getElementById("pause-screen"),
         end: document.getElementById("end-screen"),
         levelLabel: document.getElementById("level-label"),
+        sourceWater: document.getElementById("source-water-count"),
+        sourceWaterTarget: document.getElementById("source-water-target"),
+        sourceWaterFill: document.getElementById("source-water-fill"),
+        sourceWaterMeter: document.getElementById("source-water-meter"),
+        sourceWaterStat: document.getElementById("source-water-stat"),
+        sourceWaterTargetMarker: document.getElementById("source-water-target-marker"),
+        sourceWaterStatus: document.getElementById("source-water-status"),
         water: document.getElementById("water-count"),
         waterTarget: document.getElementById("water-target"),
         waterFill: document.getElementById("water-fill"),
-        waterMeter: document.querySelector(".water-meter"),
+        waterMeter: document.getElementById("water-meter"),
         waterStat: document.getElementById("water-stat"),
         waterTargetMarker: document.getElementById("water-target-marker"),
         waterStatus: document.getElementById("water-status"),
@@ -377,8 +386,8 @@
         this.ui.endEyebrow.textContent = finalLevel ? "THE KILN'S LAST MEASURE" : "THE FIRST FIRING ENDURES";
         this.ui.endTitle.textContent = finalLevel ? "Both fires are tended." : `Level ${this.levelIndex + 1} complete.`;
         this.ui.endCopy.textContent = finalLevel
-          ? "You filled both vessels. The clepsydra keeps its measure."
-          : `You filled the first vessel. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
+          ? "You balanced both water nodes. The clepsydra keeps its measure."
+          : `You balanced the two nodes. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
         this.ui.endPrimaryLabel.textContent = finalLevel ? "Return to the kiln" : `Continue to level ${this.levelIndex + 2}`;
         this.ui.endRestart.hidden = false;
         this.ui.endRestart.textContent = "Replay this level";
@@ -387,8 +396,8 @@
         this.ui.endEyebrow.textContent = "THE MEASURE RUNS DRY";
         this.ui.endTitle.textContent = "The kiln grows quiet.";
         this.ui.endCopy.textContent = this.lives <= 0
-          ? `The keeper could not withstand the embers. The vessel reached ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`
-          : `The water ran out of time. The vessel reached ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`;
+          ? `The keeper fell with the source at ${Math.floor(this.sourceWater)}% and receiver at ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`
+          : `Time ran out with the source at ${Math.floor(this.sourceWater)}% and receiver at ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`;
         this.ui.endPrimaryLabel.textContent = "Restart this level";
         this.ui.endRestart.hidden = true;
         this.ui.endMenu.hidden = false;
@@ -398,17 +407,28 @@
     updateHud() {
       const level = this.currentLevel();
       const capacity = level.sourceCapacity;
-      const status = this.waterStatus();
+      const sourceStatus = this.waterStatus(this.sourceWater, level.sourceTargetWater);
+      const receiverStatus = this.waterStatus(this.water, level.targetWater);
+      const sourcePercent = this.clamp(this.sourceWater / capacity * 100, 0, 100);
       const waterPercent = this.clamp(this.water / capacity * 100, 0, 100);
+      this.ui.sourceWater.textContent = String(Math.floor(this.sourceWater));
+      this.ui.sourceWaterTarget.textContent = String(level.sourceTargetWater);
+      this.ui.sourceWaterFill.style.width = `${sourcePercent}%`;
+      this.ui.sourceWaterTargetMarker.style.left = `${this.clamp(level.sourceTargetWater / capacity * 100, 0, 100)}%`;
+      this.ui.sourceWaterStat.dataset.state = sourceStatus;
+      this.ui.sourceWaterStatus.textContent = sourceStatus === "correct" ? "IN TARGET" : sourceStatus.toUpperCase();
+      this.ui.sourceWaterMeter.setAttribute("aria-valuemax", String(capacity));
+      this.ui.sourceWaterMeter.setAttribute("aria-valuenow", String(Math.round(sourcePercent)));
+      this.ui.sourceWaterMeter.setAttribute("aria-valuetext", `${Math.floor(this.sourceWater)} percent, ${sourceStatus}`);
       this.ui.water.textContent = String(Math.floor(this.water));
       this.ui.waterTarget.textContent = String(level.targetWater);
       this.ui.waterFill.style.width = `${waterPercent}%`;
       this.ui.waterTargetMarker.style.left = `${this.clamp(level.targetWater / capacity * 100, 0, 100)}%`;
-      this.ui.waterStat.dataset.state = status;
-      this.ui.waterStatus.textContent = status === "correct" ? "IN TARGET" : status === "excessive" ? "EXCESSIVE" : "LOW · FILL";
+      this.ui.waterStat.dataset.state = receiverStatus;
+      this.ui.waterStatus.textContent = receiverStatus === "correct" ? "IN TARGET" : receiverStatus.toUpperCase();
       this.ui.waterMeter.setAttribute("aria-valuemax", String(capacity));
       this.ui.waterMeter.setAttribute("aria-valuenow", String(Math.round(waterPercent)));
-      this.ui.waterMeter.setAttribute("aria-valuetext", `${Math.floor(this.water)} percent, ${status}`);
+      this.ui.waterMeter.setAttribute("aria-valuetext", `${Math.floor(this.water)} percent, ${receiverStatus}`);
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
       this.ui.levelLabel.textContent = `LEVEL ${this.levelIndex + 1} · ${level.name.replace("THE ", "")}`;
       this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
@@ -511,24 +531,24 @@
       if (this.valveOpen) {
         this.valveOpen = false;
         this.drainOpen = false;
-        const status = this.waterStatus();
-        if (status === "correct") {
+        if (this.isWaterBalanced()) {
           this.updateHud();
           this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
           return;
         }
-        this.valveNotice = status === "excessive" ? "EXCESS WATER · HOLD Q TO RETURN IT" : "LEVEL LOW · KEEP FILLING";
+        this.valveNotice = this.isOverTransferred()
+          ? "IMBALANCED · HOLD Q TO RETURN WATER"
+          : "NODES NOT BALANCED · KEEP FILLING";
         this.valveNoticeTime = 1.6;
         this.updateHud();
         return;
       }
-      const status = this.waterStatus();
-      if (status === "correct") {
+      if (this.isWaterBalanced()) {
         this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
         return;
       }
-      if (status === "excessive") {
-        this.valveNotice = "EXCESS WATER · HOLD Q TO RETURN IT";
+      if (this.isOverTransferred()) {
+        this.valveNotice = "IMBALANCED · HOLD Q TO RETURN WATER";
         this.valveNoticeTime = 1.6;
         return;
       }
@@ -565,12 +585,22 @@
       this.drainOpen = false;
     }
 
-    waterStatus() {
-      const level = this.currentLevel();
+    waterStatus(water, target) {
       const tolerance = 3;
-      if (this.water < level.targetWater - tolerance) return "low";
-      if (this.water > level.targetWater + tolerance) return "excessive";
+      if (water < target - tolerance) return "low";
+      if (water > target + tolerance) return "excessive";
       return "correct";
+    }
+
+    isWaterBalanced() {
+      const level = this.currentLevel();
+      return this.waterStatus(this.sourceWater, level.sourceTargetWater) === "correct" &&
+        this.waterStatus(this.water, level.targetWater) === "correct";
+    }
+
+    isOverTransferred() {
+      const level = this.currentLevel();
+      return this.water > level.targetWater + 3 || this.sourceWater < level.sourceTargetWater - 3;
     }
 
     updateSiphon(dt) {
@@ -597,8 +627,10 @@
         this.ui.status.textContent = this.valveNotice;
       } else if (this.isNearSiphonValve()) {
         this.ui.status.textContent = this.valveOpen
-          ? this.drainOpen ? "RELEASING Q STOPS RETURN FLOW" : "PRESS E TO CLOSE THE VALVE"
-          : this.waterStatus() === "excessive" ? "HOLD Q TO RETURN WATER · E TO CONFIRM" : this.waterStatus() === "correct" ? "PRESS E TO CONFIRM THE LEVEL" : "PRESS E TO FILL · STOP IN THE TARGET BAND";
+          ? this.drainOpen ? "RELEASING Q STOPS RETURN FLOW" : "PRESS E TO STOP SOURCE → RECEIVER FLOW"
+          : this.isWaterBalanced() ? "PRESS E TO CONFIRM THE BALANCE"
+            : this.isOverTransferred() ? "HOLD Q TO RETURN WATER TO SOURCE"
+              : "PRESS E TO TRANSFER WATER TO RECEIVER";
       } else if (this.valveOpen) {
         this.ui.status.textContent = `SIPHON OPEN · ${Math.floor(this.water)}%`;
       } else {
@@ -1075,7 +1107,9 @@
     drawSiphonSource(x, y, width, height, time, animated) {
       const ctx = this.ctx;
       ctx.save();
-      const sourceFill = this.sourceWater / this.currentLevel().sourceCapacity;
+      const level = this.currentLevel();
+      const sourceFill = this.sourceWater / level.sourceCapacity;
+      const status = this.waterStatus(this.sourceWater, level.sourceTargetWater);
       const tank = ctx.createLinearGradient(x - width / 2, y, x + width / 2, y + height);
       tank.addColorStop(0, "#c09161");
       tank.addColorStop(.22, "#765239");
@@ -1092,16 +1126,34 @@
       const liquidHeight = Math.max(0, height - 10) * sourceFill;
       if (liquidHeight > 0) {
         const water = ctx.createLinearGradient(0, y + height - liquidHeight, 0, y + height);
-        water.addColorStop(0, "rgba(156, 211, 199, .88)");
-        water.addColorStop(1, "rgba(59, 126, 128, .95)");
+        if (status === "excessive") {
+          water.addColorStop(0, "rgba(246, 176, 127, .95)");
+          water.addColorStop(1, "rgba(132, 58, 48, .96)");
+        } else if (status === "correct") {
+          water.addColorStop(0, "rgba(178, 232, 183, .95)");
+          water.addColorStop(1, "rgba(49, 112, 90, .96)");
+        } else {
+          water.addColorStop(0, "rgba(156, 211, 232, .92)");
+          water.addColorStop(1, "rgba(43, 107, 128, .96)");
+        }
         ctx.fillStyle = water;
         ctx.fillRect(x - width / 2 + 5, y + height - 5 - liquidHeight, width - 10, liquidHeight);
         ctx.globalAlpha = .76;
-        ctx.fillStyle = "#b8e3d8";
+        ctx.fillStyle = status === "excessive" ? "#ffd5b6"
+          : status === "correct" ? "#daffd6" : "#c6eef5";
         ctx.beginPath();
         ctx.ellipse(x, y + height - 5 - liquidHeight, width * .38, 2.5, 0, 0, TAU);
         ctx.fill();
       }
+      const targetY = y + height - 5 - (height - 10) * level.sourceTargetWater / level.sourceCapacity;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(255, 235, 190, .9)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x - width / 2 + 8, targetY);
+      ctx.lineTo(x + width / 2 - 8, targetY);
+      ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
       ctx.strokeStyle = "rgba(232, 191, 142, .75)";
       ctx.lineWidth = 2;
@@ -1186,9 +1238,10 @@
     drawSiphonVessel(x, groundY, width, height, time, animated) {
       const ctx = this.ctx;
       ctx.save();
+      const level = this.currentLevel();
       const top = groundY - height;
       const half = width / 2;
-      const fill = this.water / this.currentLevel().sourceCapacity;
+      const fill = this.water / level.sourceCapacity;
       const waterHeight = Math.max(0, height - 18) * fill;
       const surfaceY = groundY - 8 - waterHeight;
       const clay = ctx.createLinearGradient(x - half, 0, x + half, 0);
@@ -1215,7 +1268,7 @@
       ctx.closePath();
       ctx.clip();
       if (waterHeight > 0) {
-        const status = this.waterStatus();
+        const status = this.waterStatus(this.water, level.targetWater);
         const liquid = ctx.createLinearGradient(0, surfaceY, 0, groundY);
         if (status === "excessive") {
           liquid.addColorStop(0, "rgba(246, 176, 127, .95)");
@@ -1238,7 +1291,7 @@
         ctx.ellipse(x, surfaceY + (animated ? Math.sin(time * 3) * 1.3 : 0), half * .72, 3.2, 0, 0, TAU);
         ctx.fill();
       }
-      const targetY = groundY - 8 - (height - 18) * this.currentLevel().targetWater / this.currentLevel().sourceCapacity;
+      const targetY = groundY - 8 - (height - 18) * level.targetWater / level.sourceCapacity;
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = "rgba(255, 235, 190, .9)";
       ctx.lineWidth = 1.5;
