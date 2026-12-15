@@ -3,6 +3,13 @@
 
   const START_LIVES = 3;
   const GATE_OPEN_DURATION = 1.2;
+  const BLOCK_SIZE = 46;
+  const BLOCK_MAGNET_RANGE = 155;
+  const BLOCK_KEY_SPEED = 240;
+  const POLARITY = Object.freeze({
+    POSITIVE: "positive",
+    NEGATIVE: "negative"
+  });
   const TAU = Math.PI * 2;
   const GAME_STATE = Object.freeze({
     MENU: "MENU",
@@ -134,7 +141,15 @@
       this.menuView = "main";
       this.levelIndex = 0;
       this.keys = new Set();
+      this.shiftPressed = false;
       this.items = [];
+      this.blocks = [];
+      this.magnetLinks = [];
+      this.selectedBlockId = null;
+      this.hoveredBlockId = null;
+      this.draggingBlockId = null;
+      this.dragOffset = { x: 0, y: 0 };
+      this.dragTarget = { x: 0, y: 0 };
       this.particles = [];
       this.ambient = [];
       this.water = 0;
@@ -175,7 +190,13 @@
       window.addEventListener("resize", () => this.resize());
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
+        this.shiftPressed = event.shiftKey;
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) event.preventDefault();
+        if (event.key === "Tab" && this.stateManager.is(GAME_STATE.PLAYING) && this.blocks.length > 0) {
+          event.preventDefault();
+          if (!event.repeat) this.cycleSelectedBlock(event.shiftKey ? -1 : 1);
+          return;
+        }
         if ((key === "w" || event.code === "Space") && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.player.jumpBuffer = .16;
         }
@@ -185,11 +206,21 @@
         if (key === "q" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.startSiphonDrain();
         }
+        if (key === "f" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.selectNearestBlock();
+        }
+        if (key === "x" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING) && this.selectedBlockId !== null) {
+          this.deselectBlock();
+        }
+        if (/^[1-9]$/.test(key) && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.selectBlockByIndex(Number(key) - 1);
+        }
         this.keys.add(key);
         if (event.key === "Escape") this.togglePause();
       });
       window.addEventListener("keyup", (event) => {
         const key = event.key.toLowerCase();
+        this.shiftPressed = event.shiftKey;
         this.keys.delete(key);
         if (key === "q" && this.drainOpen) this.stopSiphonDrain();
         if (this.stateManager.is(GAME_STATE.PLAYING) &&
@@ -200,6 +231,11 @@
       window.addEventListener("blur", () => {
         this.pause();
       });
+
+      this.canvas.addEventListener("pointerdown", (event) => this.handlePointerDown(event));
+      window.addEventListener("pointermove", (event) => this.handlePointerMove(event));
+      window.addEventListener("pointerup", (event) => this.handlePointerUp(event));
+      window.addEventListener("pointercancel", (event) => this.handlePointerUp(event));
 
       document.getElementById("start-button").addEventListener("click", () => this.startNewGame());
       document.getElementById("how-to-button").addEventListener("click", () => this.setMenuView("how-to"));
@@ -235,6 +271,10 @@
         this.player.y = this.environment.groundY - this.player.height;
         this.player.vy = 0;
         this.player.grounded = true;
+      }
+      for (const block of this.blocks) {
+        block.x = this.clamp(block.x, this.environment.left, this.environment.right - block.width);
+        block.y = this.clamp(block.y, 108, this.environment.groundY - block.height);
       }
       this.makeAmbient();
     }
@@ -339,6 +379,13 @@
       this.spawnClock = level.spawnBase * .7;
       this.elapsed = 0;
       this.items = [];
+      this.blocks = [];
+      this.magnetLinks = [];
+      this.selectedBlockId = null;
+      this.hoveredBlockId = null;
+      this.draggingBlockId = null;
+      this.shiftPressed = false;
+      this.canvas.style.cursor = "";
       this.particles = [];
       this.keys.clear();
       this.sourceWater = this.currentLevel().sourceCapacity;
@@ -361,6 +408,7 @@
       this.player.coyoteTime = .12;
       this.player.invulnerable = 0;
       this.flash = 0;
+      this.spawnLevelBlocks();
       this.stateManager.transition(GAME_STATE.PLAYING);
       this.updateHud();
     }
@@ -376,6 +424,9 @@
     returnToMenu() {
       this.menuView = "main";
       this.keys.clear();
+      this.draggingBlockId = null;
+      this.shiftPressed = false;
+      this.canvas.style.cursor = "";
       this.stateManager.transition(GAME_STATE.MENU);
     }
 
@@ -418,6 +469,9 @@
     pause() {
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
       this.keys.clear();
+      this.draggingBlockId = null;
+      this.shiftPressed = false;
+      this.canvas.style.cursor = "";
       this.player.jumpBuffer = 0;
       if (this.drainOpen) this.stopSiphonDrain();
       this.stateManager.transition(GAME_STATE.PAUSED);
@@ -557,6 +611,7 @@
 
       this.elapsed += dt;
       this.timeLeft -= dt;
+      this.updateBlocks(dt);
       this.updatePlayer(dt);
       this.player.invulnerable = Math.max(0, this.player.invulnerable - dt);
       this.updateSiphon(dt);
@@ -597,7 +652,9 @@
           this.updateHud();
           continue;
         }
-        this.resolveGroundCollision(item);
+        if (this.resolveBlockHazardCollision(item) || this.resolveGroundCollision(item)) {
+          continue;
+        }
       }
       this.items = this.items.filter((item) => !item.caught);
       if (this.timeLeft <= 0 && this.stateManager.is(GAME_STATE.PLAYING)) {
@@ -773,9 +830,13 @@
     }
 
     updateValveHint(dt) {
+      const selected = this.getSelectedBlock();
       if (this.valveNoticeTime > 0) {
         this.valveNoticeTime = Math.max(0, this.valveNoticeTime - dt);
         this.ui.status.textContent = this.valveNotice;
+      } else if (this.draggingBlockId !== null && selected) {
+        const sign = selected.polarity === POLARITY.POSITIVE ? "+" : "−";
+        this.ui.status.textContent = `MOVING ${selected.polarity.toUpperCase()} (${sign}) BLOCK · RELEASE TO PLACE`;
       } else if (this.gateOpen) {
         this.ui.status.textContent = "EXIT GATE OPEN · ENTER THE CENTER GATE";
       } else if (this.gateUnlocking) {
@@ -788,6 +849,9 @@
               : this.isOverTransferred() ? "OVERFILLED · PRESS E THEN HOLD Q TO RETURN" : "PRESS E TO STOP SOURCE → RECEIVER FLOW"
           : this.isOverTransferred() ? "HOLD Q TO RETURN WATER TO SOURCE"
             : "PRESS E TO TRANSFER WATER TO RECEIVER";
+      } else if (selected && !this.valveOpen) {
+        const sign = selected.polarity === POLARITY.POSITIVE ? "+" : "−";
+        this.ui.status.textContent = `${selected.polarity.toUpperCase()} (${sign}) BLOCK SELECTED · DRAG OR IJKL / SHIFT+ARROWS · X DESELECT`;
       } else if (this.valveOpen) {
         this.ui.status.textContent = this.isWaterBalanced()
           ? `IN TARGET (${Math.floor(this.water)}%) · RETURN TO VALVE & PRESS E`
@@ -799,8 +863,9 @@
 
     updatePlayer(dt) {
       const player = this.player;
-      const movingLeft = this.keys.has("a") || this.keys.has("arrowleft");
-      const movingRight = this.keys.has("d") || this.keys.has("arrowright");
+      const blockUsingArrows = this.shiftPressed && this.selectedBlockId !== null;
+      const movingLeft = this.keys.has("a") || (!blockUsingArrows && this.keys.has("arrowleft"));
+      const movingRight = this.keys.has("d") || (!blockUsingArrows && this.keys.has("arrowright"));
       const direction = (movingRight ? 1 : 0) - (movingLeft ? 1 : 0);
 
       if (direction !== 0) {
@@ -823,14 +888,16 @@
 
       const previousX = player.x;
       player.x += player.vx * dt;
-      for (const platform of this.environment.platforms) {
-        const overlapsY = player.y < platform.y + platform.height && player.y + player.height > platform.y;
-        if (!overlapsY || player.x + player.width <= platform.x || player.x >= platform.x + platform.width) continue;
-        if (player.vx > 0 && previousX + player.width <= platform.x) {
-          player.x = platform.x - player.width;
+      for (const solid of [...this.environment.platforms, ...this.blocks]) {
+        const isBlock = Boolean(solid.polarity);
+        const yPad = isBlock ? 2 : 0;
+        const overlapsY = player.y < solid.y + solid.height - yPad && player.y + player.height > solid.y + yPad;
+        if (!overlapsY || player.x + player.width <= solid.x || player.x >= solid.x + solid.width) continue;
+        if (player.vx > 0 && previousX + player.width <= solid.x + 2) {
+          player.x = solid.x - player.width;
           player.vx = 0;
-        } else if (player.vx < 0 && previousX >= platform.x + platform.width) {
-          player.x = platform.x + platform.width;
+        } else if (player.vx < 0 && previousX >= solid.x + solid.width - 2) {
+          player.x = solid.x + solid.width;
           player.vx = 0;
         }
       }
@@ -844,10 +911,10 @@
 
       if (player.vy >= 0) {
         let landing = null;
-        for (const platform of this.environment.platforms) {
-          const overlapsX = player.x + player.width > platform.x && player.x < platform.x + platform.width;
-          const crossedTop = previousBottom <= platform.y + 2 && player.y + player.height >= platform.y;
-          if (overlapsX && crossedTop && (!landing || platform.y < landing.y)) landing = platform;
+        for (const solid of [...this.environment.platforms, ...this.blocks]) {
+          const overlapsX = player.x + player.width > solid.x + 2 && player.x < solid.x + solid.width - 2;
+          const crossedTop = previousBottom <= solid.y + 4 && player.y + player.height >= solid.y;
+          if (overlapsX && crossedTop && (!landing || solid.y < landing.y)) landing = solid;
         }
         if (landing) {
           player.y = landing.y - player.height;
@@ -858,10 +925,323 @@
           player.vy = 0;
           player.grounded = true;
         }
+      } else {
+        for (const block of this.blocks) {
+          const overlapsX = player.x + player.width > block.x + 2 && player.x < block.x + block.width - 2;
+          const crossedBottom = previousY >= block.y + block.height - 4 && player.y < block.y + block.height;
+          if (overlapsX && crossedBottom) {
+            player.y = block.y + block.height;
+            player.vy = 0;
+          }
+        }
       }
 
       player.state = !player.grounded ? "jumping" : Math.abs(player.vx) > 18 ? "walking" : "idle";
       player.animationTime += dt * (player.state === "walking" ? 12 : player.state === "idle" ? 2 : 5);
+    }
+
+    spawnLevelBlocks() {
+      const size = this.width < 560 ? 38 : BLOCK_SIZE;
+      const groundY = this.environment.groundY;
+      const leftShelf = this.environment.platforms.find((p) => p.side === "left" && p.y > this.height * .5)
+        || this.environment.platforms[2];
+      const blocks = [];
+      let nextId = 1;
+      const addBlock = (polarity, x, y) => {
+        blocks.push({
+          id: nextId++,
+          polarity,
+          x: this.clamp(x, this.environment.left, this.environment.right - size),
+          y: this.clamp(y, 108, groundY - size),
+          width: size,
+          height: size,
+          vx: 0,
+          vy: 0,
+          grounded: true
+        });
+      };
+
+      if (this.levelIndex === 0) {
+        const shelfX = leftShelf ? leftShelf.x + Math.max(8, (leftShelf.width - size) / 2) : this.environment.left + 12;
+        const shelfY = leftShelf ? leftShelf.y - size : groundY - size * 2 - 40;
+        addBlock(POLARITY.POSITIVE, this.environment.left + 12, groundY - size);
+        addBlock(POLARITY.NEGATIVE, shelfX, shelfY);
+        if (this.width >= 900) {
+          addBlock(POLARITY.POSITIVE, this.environment.left + 12 + size + 76, groundY - size);
+        }
+      } else {
+        const centerPlatforms = this.environment.platforms.filter((p) => p.side === "center");
+        const p1 = centerPlatforms[0];
+        const p2 = centerPlatforms[1];
+        addBlock(POLARITY.POSITIVE, p1 ? p1.x + p1.width * .25 : this.width * .25, (p1 ? p1.y : groundY) - size);
+        addBlock(POLARITY.NEGATIVE, p1 ? p1.x + p1.width * .65 : this.width * .36, (p1 ? p1.y : groundY) - size);
+        addBlock(POLARITY.NEGATIVE, p2 ? p2.x + p2.width * .3 : this.width * .65, (p2 ? p2.y : groundY) - size);
+        addBlock(POLARITY.POSITIVE, this.environment.left + 20, groundY - size);
+      }
+
+      this.blocks = blocks;
+    }
+
+    getCanvasPoint(event) {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top
+      };
+    }
+
+    getBlockAtPoint(x, y) {
+      for (let i = this.blocks.length - 1; i >= 0; i -= 1) {
+        const block = this.blocks[i];
+        if (x >= block.x && x <= block.x + block.width && y >= block.y && y <= block.y + block.height) {
+          return block;
+        }
+      }
+      return null;
+    }
+
+    getSelectedBlock() {
+      if (this.selectedBlockId === null) return null;
+      return this.blocks.find((block) => block.id === this.selectedBlockId) || null;
+    }
+
+    announceBlockSelection(block) {
+      if (!block) return;
+      const sign = block.polarity === POLARITY.POSITIVE ? "+" : "−";
+      this.valveNotice = `${block.polarity.toUpperCase()} (${sign}) BLOCK SELECTED · DRAG OR IJKL / SHIFT+ARROWS`;
+      this.valveNoticeTime = 1.8;
+    }
+
+    selectBlock(block) {
+      this.selectedBlockId = block ? block.id : null;
+      if (block) this.announceBlockSelection(block);
+    }
+
+    deselectBlock() {
+      this.selectedBlockId = null;
+      this.draggingBlockId = null;
+      this.canvas.style.cursor = this.hoveredBlockId ? "grab" : "";
+    }
+
+    cycleSelectedBlock(step) {
+      if (this.blocks.length === 0) return;
+      const ordered = [...this.blocks].sort((a, b) => (a.x - b.x) || (a.y - b.y));
+      const idx = ordered.findIndex((b) => b.id === this.selectedBlockId);
+      const nextIdx = idx === -1 ? (step > 0 ? 0 : ordered.length - 1) : (idx + step + ordered.length) % ordered.length;
+      this.selectBlock(ordered[nextIdx]);
+    }
+
+    selectBlockByIndex(index) {
+      if (index < 0 || index >= this.blocks.length) return;
+      this.selectBlock(this.blocks[index]);
+    }
+
+    selectNearestBlock() {
+      if (this.blocks.length === 0) return;
+      const px = this.player.x + this.player.width / 2;
+      const py = this.player.y + this.player.height / 2;
+      let nearest = this.blocks[0];
+      let bestDist = Infinity;
+      for (const block of this.blocks) {
+        const dist = Math.hypot(block.x + block.width / 2 - px, block.y + block.height / 2 - py);
+        if (dist < bestDist) {
+          bestDist = dist;
+          nearest = block;
+        }
+      }
+      this.selectBlock(nearest);
+    }
+
+    handlePointerDown(event) {
+      if (!this.stateManager.is(GAME_STATE.PLAYING) || event.button !== 0) return;
+      const point = this.getCanvasPoint(event);
+      const block = this.getBlockAtPoint(point.x, point.y);
+      if (!block) {
+        this.deselectBlock();
+        return;
+      }
+      this.selectedBlockId = block.id;
+      this.draggingBlockId = block.id;
+      this.dragOffset.x = point.x - block.x;
+      this.dragOffset.y = point.y - block.y;
+      this.dragTarget.x = block.x;
+      this.dragTarget.y = block.y;
+      block.vx = 0;
+      block.vy = 0;
+      this.announceBlockSelection(block);
+      try { this.canvas.setPointerCapture(event.pointerId); } catch {}
+      this.canvas.style.cursor = "grabbing";
+    }
+
+    handlePointerMove(event) {
+      if (!this.stateManager.is(GAME_STATE.PLAYING)) {
+        this.hoveredBlockId = null;
+        this.canvas.style.cursor = "";
+        return;
+      }
+      const point = this.getCanvasPoint(event);
+      const hovered = this.getBlockAtPoint(point.x, point.y);
+      this.hoveredBlockId = hovered ? hovered.id : null;
+      if (this.draggingBlockId !== null) {
+        this.dragTarget.x = point.x - this.dragOffset.x;
+        this.dragTarget.y = point.y - this.dragOffset.y;
+        this.canvas.style.cursor = "grabbing";
+      } else {
+        this.canvas.style.cursor = hovered ? "grab" : "";
+      }
+    }
+
+    handlePointerUp(event) {
+      if (this.draggingBlockId === null) return;
+      this.draggingBlockId = null;
+      try {
+        if (event && typeof event.pointerId === "number" && this.canvas.hasPointerCapture?.(event.pointerId)) {
+          this.canvas.releasePointerCapture(event.pointerId);
+        }
+      } catch {}
+      this.canvas.style.cursor = this.hoveredBlockId ? "grab" : "";
+    }
+
+    moveBlockWithCollisions(block, dx, dy) {
+      const minY = 108;
+      const maxX = this.environment.right - block.width;
+      const maxY = this.environment.groundY - block.height;
+      const solids = [...this.environment.platforms, ...this.blocks.filter((other) => other.id !== block.id), this.player];
+
+      if (dx !== 0) {
+        const prevX = block.x;
+        block.x = this.clamp(block.x + dx, this.environment.left, maxX);
+        if (block.x === this.environment.left || block.x === maxX) block.vx = 0;
+        for (const solid of solids) {
+          const overlapsY = block.y < solid.y + solid.height && block.y + block.height > solid.y;
+          if (!overlapsY || block.x + block.width <= solid.x || block.x >= solid.x + solid.width) continue;
+          if (dx > 0 && prevX + block.width <= solid.x + 2) {
+            block.x = solid.x - block.width;
+          } else if (dx < 0 && prevX >= solid.x + solid.width - 2) {
+            block.x = solid.x + solid.width;
+          } else {
+            const pushLeft = (block.x + block.width / 2) < (solid.x + solid.width / 2);
+            block.x = pushLeft ? solid.x - block.width : solid.x + solid.width;
+          }
+          block.x = this.clamp(block.x, this.environment.left, maxX);
+          block.vx = 0;
+        }
+      }
+
+      if (dy !== 0) {
+        const prevY = block.y;
+        block.y = this.clamp(block.y + dy, minY, maxY);
+        if (block.y === maxY) {
+          block.vy = 0;
+          block.grounded = true;
+        } else {
+          block.grounded = false;
+        }
+        if (block.y === minY && dy < 0) block.vy = 0;
+        for (const solid of solids) {
+          const overlapsX = block.x < solid.x + solid.width && block.x + block.width > solid.x;
+          if (!overlapsX || block.y + block.height <= solid.y || block.y >= solid.y + solid.height) continue;
+          if (dy > 0 && prevY + block.height <= solid.y + 4) {
+            block.y = solid.y - block.height;
+            block.grounded = true;
+          } else if (dy < 0 && prevY >= solid.y + solid.height - 4) {
+            block.y = solid.y + solid.height;
+          } else {
+            const pushUp = (block.y + block.height / 2) < (solid.y + solid.height / 2);
+            block.y = pushUp ? solid.y - block.height : solid.y + solid.height;
+          }
+          block.y = this.clamp(block.y, minY, maxY);
+          block.vy = 0;
+        }
+      }
+    }
+
+    updateBlocks(dt) {
+      if (this.blocks.length === 0) return;
+
+      const selected = this.getSelectedBlock();
+      const kbLeft = this.keys.has("j") || (this.shiftPressed && this.keys.has("arrowleft"));
+      const kbRight = this.keys.has("l") || (this.shiftPressed && this.keys.has("arrowright"));
+      const kbUp = this.keys.has("i") || (this.shiftPressed && this.keys.has("arrowup"));
+      const kbDown = this.keys.has("k") || (this.shiftPressed && this.keys.has("arrowdown"));
+      const kbDirX = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
+      const kbDirY = (kbDown ? 1 : 0) - (kbUp ? 1 : 0);
+      const keyboardMovingSelected = Boolean(selected && this.draggingBlockId === null && (kbDirX !== 0 || kbDirY !== 0));
+
+      const magnetLinks = [];
+      for (let i = 0; i < this.blocks.length; i += 1) {
+        for (let j = i + 1; j < this.blocks.length; j += 1) {
+          const a = this.blocks[i];
+          const b = this.blocks[j];
+          const dx = (b.x + b.width / 2) - (a.x + a.width / 2);
+          const dy = (b.y + b.height / 2) - (a.y + a.height / 2);
+          const dist = Math.hypot(dx, dy);
+          if (dist <= 0 || dist > BLOCK_MAGNET_RANGE) continue;
+
+          const samePolarity = a.polarity === b.polarity;
+          const strength = 1 - dist / BLOCK_MAGNET_RANGE;
+          magnetLinks.push({ a, b, type: samePolarity ? "repel" : "attract", strength });
+
+          if (Math.abs(dy) < a.height * 1.15) {
+            const sign = dx >= 0 ? 1 : -1;
+            const accel = (samePolarity ? 340 : 280) * strength;
+            const aPinned = a.id === this.draggingBlockId || (keyboardMovingSelected && a.id === selected.id);
+            const bPinned = b.id === this.draggingBlockId || (keyboardMovingSelected && b.id === selected.id);
+            if (samePolarity) {
+              if (!aPinned) a.vx -= sign * accel * dt;
+              if (!bPinned) b.vx += sign * accel * dt;
+            } else {
+              if (!aPinned) a.vx += sign * accel * dt;
+              if (!bPinned) b.vx -= sign * accel * dt;
+            }
+          }
+        }
+      }
+      this.magnetLinks = magnetLinks;
+
+      for (const block of this.blocks) {
+        if (block.id === this.draggingBlockId) {
+          const totalDx = this.dragTarget.x - block.x;
+          const totalDy = this.dragTarget.y - block.y;
+          const steps = Math.max(1, Math.ceil(Math.hypot(totalDx, totalDy) / 10));
+          for (let step = 0; step < steps; step += 1) {
+            this.moveBlockWithCollisions(block, totalDx / steps, totalDy / steps);
+          }
+          block.vx = 0;
+          block.vy = 0;
+          continue;
+        }
+
+        if (keyboardMovingSelected && block.id === selected.id) {
+          block.vx = kbDirX * BLOCK_KEY_SPEED;
+          if (kbDirY !== 0) {
+            block.vy = kbDirY * BLOCK_KEY_SPEED;
+          } else {
+            block.vy = Math.min(900, block.vy + 1500 * dt);
+          }
+        } else {
+          block.vx *= Math.exp(-9 * dt);
+          if (Math.abs(block.vx) < 4) block.vx = 0;
+          block.vy = Math.min(900, block.vy + 1500 * dt);
+        }
+
+        this.moveBlockWithCollisions(block, block.vx * dt, block.vy * dt);
+      }
+    }
+
+    resolveBlockHazardCollision(item) {
+      for (const block of this.blocks) {
+        if (item.x + item.radius >= block.x &&
+            item.x - item.radius <= block.x + block.width &&
+            item.y + item.radius >= block.y &&
+            item.y - item.radius <= block.y + block.height) {
+          item.caught = true;
+          const sparkColor = block.polarity === POLARITY.POSITIVE ? "#f6ba79" : "#8fdce6";
+          this.burst(item.x, block.y - 2, sparkColor, 7);
+          return true;
+        }
+      }
+      return false;
     }
 
     intersectsPlayer(item) {
@@ -913,6 +1293,7 @@
       ctx.clearRect(0, 0, w, h);
       this.drawKiln(time);
       this.drawEmbers(time);
+      this.drawBlocks(time);
       this.drawItems();
       this.drawPlayer();
       this.drawParticles();
@@ -2013,6 +2394,151 @@
       ctx.arc(-7, 15, 1.5, 0, TAU);
       ctx.arc(7, 15, 1.5, 0, TAU);
       ctx.fill();
+      ctx.restore();
+    }
+
+    drawBlocks(time) {
+      const ctx = this.ctx;
+      for (const link of this.magnetLinks) {
+        const ax = link.a.x + link.a.width / 2;
+        const ay = link.a.y + link.a.height / 2;
+        const bx = link.b.x + link.b.width / 2;
+        const by = link.b.y + link.b.height / 2;
+        ctx.save();
+        ctx.strokeStyle = link.type === "attract"
+          ? `rgba(145, 224, 178, ${.22 + link.strength * .45})`
+          : `rgba(242, 162, 102, ${.22 + link.strength * .45})`;
+        ctx.lineWidth = 1.5 + link.strength * 1.2;
+        ctx.setLineDash(link.type === "attract" ? [5, 4] : [2, 4]);
+        if (!this.reduceMotion) {
+          ctx.lineDashOffset = (link.type === "attract" ? -1 : 1) * time * 26;
+        }
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const block of this.blocks) {
+        this.drawPolarityBlock(block, time);
+      }
+    }
+
+    drawPolarityBlock(block, time) {
+      const ctx = this.ctx;
+      const { x, y, width, height, polarity } = block;
+      const positive = polarity === POLARITY.POSITIVE;
+      const selected = block.id === this.selectedBlockId;
+      const hovered = block.id === this.hoveredBlockId;
+      const dragging = block.id === this.draggingBlockId;
+      const cx = x + width / 2;
+      const cy = y + height / 2;
+      const pulse = this.reduceMotion ? 0 : Math.sin(time * 4 + block.id) * .12;
+
+      ctx.save();
+      ctx.shadowColor = positive
+        ? `rgba(240, 146, 74, ${selected ? .72 : .35})`
+        : `rgba(108, 206, 224, ${selected ? .72 : .35})`;
+      ctx.shadowBlur = selected ? 18 : hovered ? 12 : 8;
+
+      const body = ctx.createLinearGradient(x, y, x + width, y + height);
+      if (positive) {
+        body.addColorStop(0, "#f2b068");
+        body.addColorStop(.45, "#c96f3b");
+        body.addColorStop(1, "#6b331d");
+      } else {
+        body.addColorStop(0, "#8ad8e3");
+        body.addColorStop(.45, "#3b7f92");
+        body.addColorStop(1, "#1c3c4a");
+      }
+      ctx.fillStyle = body;
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, height, 7);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Distinct ceramic face pattern: warm sun-diamond for positive, cool wave-bands for negative
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x + 3, y + 3, width - 6, height - 6, 5);
+      ctx.clip();
+      ctx.strokeStyle = positive ? "rgba(255, 226, 178, .28)" : "rgba(202, 245, 255, .28)";
+      ctx.lineWidth = 1.2;
+      if (positive) {
+        ctx.beginPath();
+        ctx.moveTo(cx, y + 5);
+        ctx.lineTo(x + width - 5, cy);
+        ctx.lineTo(cx, y + height - 5);
+        ctx.lineTo(x + 5, cy);
+        ctx.closePath();
+        ctx.stroke();
+      } else {
+        for (const offsetY of [-9, 9]) {
+          ctx.beginPath();
+          ctx.moveTo(x + 5, cy + offsetY);
+          ctx.quadraticCurveTo(cx, cy + offsetY + (offsetY < 0 ? 4 : -4), x + width - 5, cy + offsetY);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // Recessed center medallion for clear polarity symbol
+      ctx.fillStyle = positive ? "rgba(49, 24, 15, .74)" : "rgba(15, 34, 43, .76)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, width * .29, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = positive ? "rgba(255, 215, 160, .65)" : "rgba(182, 239, 250, .65)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Crisp geometric + or - polarity symbol
+      const arm = width * .16;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = positive ? "#fff1d4" : "#e7fbff";
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - arm, cy);
+      ctx.lineTo(cx + arm, cy);
+      if (positive) {
+        ctx.moveTo(cx, cy - arm);
+        ctx.lineTo(cx, cy + arm);
+      }
+      ctx.stroke();
+
+      // Outer border & hover/selection cues
+      ctx.strokeStyle = selected
+        ? (positive ? "#ffe7ba" : "#c4f6ff")
+        : hovered
+          ? "rgba(255, 240, 214, .85)"
+          : (positive ? "rgba(255, 212, 158, .72)" : "rgba(176, 236, 245, .72)");
+      ctx.lineWidth = selected ? 2.4 : hovered ? 2 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, height, 7);
+      ctx.stroke();
+
+      if (selected) {
+        const pad = 4 + (dragging ? 1 : pulse * 4);
+        const corner = 7;
+        ctx.strokeStyle = positive ? "#ffdca3" : "#b5f2ff";
+        ctx.lineWidth = 2;
+        for (const [sx, sy, dxSign, dySign] of [
+          [x - pad, y - pad, 1, 1],
+          [x + width + pad, y - pad, -1, 1],
+          [x - pad, y + height + pad, 1, -1],
+          [x + width + pad, y + height + pad, -1, -1]
+        ]) {
+          ctx.beginPath();
+          ctx.moveTo(sx + dxSign * corner, sy);
+          ctx.lineTo(sx, sy);
+          ctx.lineTo(sx, sy + dySign * corner);
+          ctx.stroke();
+        }
+        ctx.font = "8px 'DM Mono', monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = positive ? "#ffe4b5" : "#c7f5ff";
+        ctx.fillText(positive ? "+ SELECTED" : "− SELECTED", cx, y - 9);
+      }
       ctx.restore();
     }
 
