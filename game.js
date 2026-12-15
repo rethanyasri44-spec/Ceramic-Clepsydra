@@ -5,6 +5,8 @@
   const GATE_OPEN_DURATION = 1.2;
   const BLOCK_SIZE = 46;
   const BLOCK_MAGNET_RANGE = 155;
+  const BLOCK_SNAP_GAP = 22;
+  const BLOCK_PAIR_TOLERANCE = 4;
   const BLOCK_KEY_SPEED = 240;
   const POLARITY = Object.freeze({
     POSITIVE: "positive",
@@ -34,7 +36,8 @@
       emberSpeed: 190,
       extraPlatforms: false,
       thermalCracks: false,
-      showBeginnerGuide: true
+      showBeginnerGuide: true,
+      requiredPairs: 1
     },
     {
       name: "THE BRONZE TEMPERING",
@@ -51,7 +54,8 @@
       emberSpeed: 225,
       extraPlatforms: true,
       thermalCracks: false,
-      showBeginnerGuide: false
+      showBeginnerGuide: false,
+      requiredPairs: 2
     }
   ]);
   const ALLOWED_TRANSITIONS = Object.freeze({
@@ -125,6 +129,8 @@
         pauseButton: document.getElementById("pause-button"),
         reducedMotion: document.getElementById("reduced-motion"),
         levelGuide: document.getElementById("level-guide"),
+        objectivePairs: document.getElementById("objective-pairs"),
+        objectivePairsText: document.getElementById("objective-pairs-text"),
         objectiveBalance: document.getElementById("objective-balance"),
         objectiveBalanceText: document.getElementById("objective-balance-text"),
         objectiveExit: document.getElementById("objective-exit"),
@@ -145,6 +151,11 @@
       this.items = [];
       this.blocks = [];
       this.magnetLinks = [];
+      this.blockConnections = [];
+      this.invalidPairLinks = [];
+      this.pairedCount = 0;
+      this.polarityMatched = false;
+      this.wasKeyboardMovingBlock = false;
       this.selectedBlockId = null;
       this.hoveredBlockId = null;
       this.draggingBlockId = null;
@@ -166,6 +177,7 @@
       this.gateAnimationTime = 0;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
+      this.noticeTone = "";
       this.lastFrame = 0;
       this.player = {
         x: 0, y: 0, width: 38, height: 50, vx: 0, vy: 0,

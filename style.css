@@ -268,6 +268,15 @@ kbd { padding: 2px 5px; border: 1px solid rgba(204, 169, 123, .28); color: #e6d4
   background: rgba(16, 12, 10, .82);
   color: #ebd6b6; white-space: nowrap; font-size: 10px; letter-spacing: .14em;
   pointer-events: none;
+  transition: border-color .2s ease, color .2s ease;
+}
+.status-note[data-state="valid"] {
+  border-color: rgba(145, 208, 166, .75);
+  color: #b9ecc8;
+}
+.status-note[data-state="error"] {
+  border-color: rgba(235, 114, 86, .8);
+  color: #ffb8a3;
 }
 .footer-note {
   position: absolute; z-index: 2; right: 0; bottom: 0; left: 0;
