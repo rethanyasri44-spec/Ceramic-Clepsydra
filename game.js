@@ -40,16 +40,20 @@
       extraPlatforms: false,
       thermalCracks: false,
       showBeginnerGuide: true,
+      hasReserveNode: false,
+      reserveTargetWater: 0,
       requiredPairs: 1
     },
     {
       name: "THE BRONZE TEMPERING",
-      sourceTargetWater: 35,
-      targetWater: 65,
+      sourceTargetWater: 25,
+      targetWater: 40,
+      reserveTargetWater: 35,
+      hasReserveNode: true,
       sourceCapacity: 100,
       balanceTolerance: 2,
-      flowRate: 3.2,
-      duration: 95,
+      flowRate: 4.5,
+      duration: 110,
       spawnBase: .72,
       spawnMinimum: .37,
       spawnJitter: .2,
@@ -113,6 +117,13 @@
         sourceWaterStat: document.getElementById("source-water-stat"),
         sourceWaterTargetMarker: document.getElementById("source-water-target-marker"),
         sourceWaterStatus: document.getElementById("source-water-status"),
+        reserveWaterStat: document.getElementById("reserve-water-stat"),
+        reserveWater: document.getElementById("reserve-water-count"),
+        reserveWaterTarget: document.getElementById("reserve-water-target"),
+        reserveWaterFill: document.getElementById("reserve-water-fill"),
+        reserveWaterMeter: document.getElementById("reserve-water-meter"),
+        reserveWaterTargetMarker: document.getElementById("reserve-water-target-marker"),
+        reserveWaterStatus: document.getElementById("reserve-water-status"),
         water: document.getElementById("water-count"),
         waterTarget: document.getElementById("water-target"),
         waterFill: document.getElementById("water-fill"),
@@ -169,6 +180,7 @@
       this.particles = [];
       this.ambient = [];
       this.water = 0;
+      this.reserveWater = 0;
       this.sourceWater = LEVELS[0].sourceCapacity;
       this.lives = START_LIVES;
       this.timeLeft = LEVELS[0].duration;
@@ -177,6 +189,8 @@
       this.flash = 0;
       this.valveOpen = false;
       this.drainOpen = false;
+      this.valve2Open = false;
+      this.drain2Open = false;
       this.gateUnlocking = false;
       this.gateOpen = false;
       this.gateAnimationTime = 0;
@@ -223,6 +237,12 @@
         if (key === "q" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.startSiphonDrain();
         }
+        if (key === "r" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.toggleValve2();
+        }
+        if (key === "t" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.startValve2Drain();
+        }
         if (key === "f" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.selectNearestBlock();
         }
@@ -240,6 +260,7 @@
         this.shiftPressed = event.shiftKey;
         this.keys.delete(key);
         if (key === "q" && this.drainOpen) this.stopSiphonDrain();
+        if (key === "t" && this.drain2Open) this.stopValve2Drain();
         if (this.stateManager.is(GAME_STATE.PLAYING) &&
             (key === "w" || event.code === "Space") && this.player.vy < -140) {
           this.player.vy *= .55;
@@ -390,6 +411,7 @@
       this.levelIndex = index;
       this.layoutEnvironment();
       this.water = 0;
+      this.reserveWater = 0;
       if (resetLives) this.lives = START_LIVES;
       const level = this.currentLevel();
       this.timeLeft = level.duration;
@@ -415,6 +437,8 @@
       this.sourceWater = this.currentLevel().sourceCapacity;
       this.valveOpen = false;
       this.drainOpen = false;
+      this.valve2Open = false;
+      this.drain2Open = false;
       this.gateUnlocking = false;
       this.gateOpen = false;
       this.gateAnimationTime = 0;
@@ -501,6 +525,7 @@
       this.canvas.style.cursor = "";
       this.player.jumpBuffer = 0;
       if (this.drainOpen) this.stopSiphonDrain();
+      if (this.drain2Open) this.stopValve2Drain();
       this.stateManager.transition(GAME_STATE.PAUSED);
     }
 
@@ -546,6 +571,20 @@
       this.ui.sourceWaterMeter.setAttribute("aria-valuemax", String(capacity));
       this.ui.sourceWaterMeter.setAttribute("aria-valuenow", String(Math.round(sourcePercent)));
       this.ui.sourceWaterMeter.setAttribute("aria-valuetext", `${Math.floor(this.sourceWater)} percent, ${sourceStatus}`);
+      this.ui.reserveWaterStat.hidden = !level.hasReserveNode;
+      if (level.hasReserveNode) {
+        const reserveStatus = this.waterStatus(this.reserveWater, level.reserveTargetWater);
+        const reservePercent = this.clamp(this.reserveWater / capacity * 100, 0, 100);
+        this.ui.reserveWater.textContent = String(Math.floor(this.reserveWater));
+        this.ui.reserveWaterTarget.textContent = String(level.reserveTargetWater);
+        this.ui.reserveWaterFill.style.width = `${reservePercent}%`;
+        this.ui.reserveWaterTargetMarker.style.left = `${this.clamp(level.reserveTargetWater / capacity * 100, 0, 100)}%`;
+        this.ui.reserveWaterStat.dataset.state = reserveStatus;
+        this.ui.reserveWaterStatus.textContent = reserveStatus === "correct" ? "IN TARGET" : reserveStatus.toUpperCase();
+        this.ui.reserveWaterMeter.setAttribute("aria-valuemax", String(capacity));
+        this.ui.reserveWaterMeter.setAttribute("aria-valuenow", String(Math.round(reservePercent)));
+        this.ui.reserveWaterMeter.setAttribute("aria-valuetext", `${Math.floor(this.reserveWater)} percent, ${reserveStatus}`);
+      }
       this.ui.water.textContent = String(Math.floor(this.water));
       this.ui.waterTarget.textContent = String(level.targetWater);
       this.ui.waterFill.style.width = `${waterPercent}%`;
@@ -574,7 +613,9 @@
       this.ui.objectiveBalance.dataset.state = waterDone ? "done" : "active";
       this.ui.objectiveBalanceText.textContent = waterDone
         ? "Water nodes balanced within target"
-        : `Balance both nodes (Source ${level.sourceTargetWater}% · Receiver ${level.targetWater}% ±${level.balanceTolerance}%)`;
+        : level.hasReserveNode
+          ? `Balance 3 nodes (Src ${level.sourceTargetWater}% · Res ${level.reserveTargetWater}% · Rcv ${level.targetWater}%)`
+          : `Balance both nodes (Source ${level.sourceTargetWater}% · Receiver ${level.targetWater}% ±${level.balanceTolerance}%)`;
       this.ui.objectiveExit.dataset.state = reachedExit ? "done" : (this.gateUnlocking || this.gateOpen) ? "active" : "pending";
       this.ui.objectiveExitText.textContent = reachedExit
         ? "Reached the open Ceramic Exit Gate"
@@ -737,7 +778,7 @@
         this.updateHud();
         return;
       }
-      if (this.isOverTransferred()) {
+      if (this.isOverTransferred() && !this.currentLevel().hasReserveNode) {
         this.valveNotice = "IMBALANCED · HOLD Q TO RETURN WATER";
         this.valveNoticeTime = 1.6;
         return;
@@ -749,14 +790,16 @@
       }
       this.valveOpen = true;
       this.drainOpen = false;
-      this.valveNotice = "SIPHON OPEN · FILLING RECEIVER";
+      this.valveNotice = this.currentLevel().hasReserveNode
+        ? "VALVE 1 OPEN · SOURCE → RESERVE"
+        : "SIPHON OPEN · FILLING RECEIVER";
       this.valveNoticeTime = 1.6;
       this.updateHud();
     }
 
     startSiphonDrain() {
       if (this.gateUnlocking || this.gateOpen) return;
-      if (!this.valveOpen && this.isWaterBalanced()) {
+      if (!this.valveOpen && this.isPuzzleReady()) {
         this.beginGateUnlock();
         return;
       }
@@ -765,14 +808,18 @@
         this.valveNoticeTime = 1.6;
         return;
       }
-      if (this.water <= 0) {
-        this.valveNotice = "THE RECEIVING VESSEL IS EMPTY";
+      const level = this.currentLevel();
+      const emptySource = level.hasReserveNode ? this.reserveWater <= 0 : this.water <= 0;
+      if (emptySource) {
+        this.valveNotice = level.hasReserveNode ? "RESERVE NODE IS EMPTY" : "THE RECEIVING VESSEL IS EMPTY";
         this.valveNoticeTime = 1.6;
         return;
       }
       this.valveOpen = true;
       this.drainOpen = true;
-      this.valveNotice = "RETURNING WATER · RELEASE Q TO STOP";
+      this.valveNotice = level.hasReserveNode
+        ? "RETURNING RESERVE → SOURCE · RELEASE Q TO STOP"
+        : "RETURNING WATER · RELEASE Q TO STOP";
       this.valveNoticeTime = 1.6;
       this.updateHud();
     }
@@ -797,8 +844,10 @@
 
     isWaterBalanced() {
       const level = this.currentLevel();
-      return this.waterStatus(this.sourceWater, level.sourceTargetWater) === "correct" &&
-        this.waterStatus(this.water, level.targetWater) === "correct";
+      const sourceOk = this.waterStatus(this.sourceWater, level.sourceTargetWater) === "correct";
+      const receiverOk = this.waterStatus(this.water, level.targetWater) === "correct";
+      if (!level.hasReserveNode) return sourceOk && receiverOk;
+      return sourceOk && receiverOk && this.waterStatus(this.reserveWater, level.reserveTargetWater) === "correct";
     }
 
     isOverTransferred() {
@@ -812,25 +861,114 @@
     }
 
     isPuzzleReady() {
-      return this.isPolarityMatched() && !this.valveOpen && !this.drainOpen && this.isWaterBalanced();
+      return this.isPolarityMatched() &&
+        !this.valveOpen && !this.drainOpen &&
+        !this.valve2Open && !this.drain2Open &&
+        this.isWaterBalanced();
+    }
+
+    toggleValve2() {
+      const level = this.currentLevel();
+      if (!level.hasReserveNode || this.gateUnlocking || this.gateOpen) return;
+      if (!this.isNearSiphonValve()) {
+        this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVES";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      if (this.valve2Open) {
+        this.valve2Open = false;
+        this.drain2Open = false;
+        this.valveNotice = "VALVE 2 CLOSED";
+        this.valveNoticeTime = 1.2;
+        this.updateHud();
+        return;
+      }
+      if (this.reserveWater <= 0) {
+        this.valveNotice = "RESERVE NODE IS EMPTY · USE E TO FILL RESERVE";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      this.valve2Open = true;
+      this.drain2Open = false;
+      this.valveNotice = "VALVE 2 OPEN · RESERVE → RECEIVER";
+      this.valveNoticeTime = 1.6;
+      this.updateHud();
+    }
+
+    startValve2Drain() {
+      const level = this.currentLevel();
+      if (!level.hasReserveNode || this.gateUnlocking || this.gateOpen) return;
+      if (!this.isNearSiphonValve()) {
+        this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVES";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      if (this.water <= 0) {
+        this.valveNotice = "RECEIVER NODE IS EMPTY";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      this.valve2Open = true;
+      this.drain2Open = true;
+      this.valveNotice = "RETURNING RECEIVER → RESERVE · RELEASE T TO STOP";
+      this.valveNoticeTime = 1.6;
+      this.updateHud();
+    }
+
+    stopValve2Drain() {
+      this.valve2Open = false;
+      this.drain2Open = false;
+      this.updateHud();
     }
 
     updateSiphon(dt) {
       this.updateValveHint(dt);
+      const level = this.currentLevel();
+      let changed = false;
+
       if (this.valveOpen) {
-        const level = this.currentLevel();
-        const transferred = this.drainOpen
-          ? Math.min(level.flowRate * dt, this.water, level.sourceCapacity - this.sourceWater)
-          : Math.min(level.flowRate * dt, this.sourceWater, level.sourceCapacity - this.water);
-        if (transferred <= 0) {
-          if (this.drainOpen) this.stopSiphonDrain();
-          else this.valveOpen = false;
+        if (level.hasReserveNode) {
+          const transferred = this.drainOpen
+            ? Math.min(level.flowRate * dt, this.reserveWater, level.sourceCapacity - this.sourceWater)
+            : Math.min(level.flowRate * dt, this.sourceWater, level.sourceCapacity - this.reserveWater);
+          if (transferred <= 0) {
+            if (this.drainOpen) this.stopSiphonDrain();
+            else this.valveOpen = false;
+          } else {
+            this.reserveWater = this.clamp(this.reserveWater + (this.drainOpen ? -transferred : transferred), 0, level.sourceCapacity);
+            this.sourceWater = this.clamp(this.sourceWater + (this.drainOpen ? transferred : -transferred), 0, level.sourceCapacity);
+            changed = true;
+          }
         } else {
-          this.water += this.drainOpen ? -transferred : transferred;
-          this.sourceWater += this.drainOpen ? transferred : -transferred;
-          this.updateHud();
+          const transferred = this.drainOpen
+            ? Math.min(level.flowRate * dt, this.water, level.sourceCapacity - this.sourceWater)
+            : Math.min(level.flowRate * dt, this.sourceWater, level.sourceCapacity - this.water);
+          if (transferred <= 0) {
+            if (this.drainOpen) this.stopSiphonDrain();
+            else this.valveOpen = false;
+          } else {
+            this.water = this.clamp(this.water + (this.drainOpen ? -transferred : transferred), 0, level.sourceCapacity);
+            this.sourceWater = this.clamp(this.sourceWater + (this.drainOpen ? transferred : -transferred), 0, level.sourceCapacity);
+            changed = true;
+          }
         }
       }
+
+      if (level.hasReserveNode && this.valve2Open) {
+        const transferred = this.drain2Open
+          ? Math.min(level.flowRate * dt, this.water, level.sourceCapacity - this.reserveWater)
+          : Math.min(level.flowRate * dt, this.reserveWater, level.sourceCapacity - this.water);
+        if (transferred <= 0) {
+          if (this.drain2Open) this.stopValve2Drain();
+          else this.valve2Open = false;
+        } else {
+          this.water = this.clamp(this.water + (this.drain2Open ? -transferred : transferred), 0, level.sourceCapacity);
+          this.reserveWater = this.clamp(this.reserveWater + (this.drain2Open ? transferred : -transferred), 0, level.sourceCapacity);
+          changed = true;
+        }
+      }
+
+      if (changed) this.updateHud();
       if (this.isPuzzleReady()) this.beginGateUnlock();
       this.updateObjectiveAndGuide();
     }
@@ -842,6 +980,8 @@
       this.gateAnimationTime = 0;
       this.valveOpen = false;
       this.drainOpen = false;
+      this.valve2Open = false;
+      this.drain2Open = false;
       this.valveNotice = "PUZZLE VERIFIED · EXIT GATE OPENING";
       this.noticeTone = "valid";
       this.valveNoticeTime = GATE_OPEN_DURATION;
@@ -2045,10 +2185,35 @@
       ctx.restore();
 
       this.drawSiphonSource(source.x, source.y, sourceWidth, sourceHeight, time, animated);
-      this.drawSiphonValve(valve.x, valve.y, time, animated);
-      if (this.valveOpen) {
-        if (this.drainOpen) this.drawSiphonStream(valve.x, vesselTop, valve.y + 16, time, animated);
-        else this.drawSiphonStream(valve.x, valve.y + 16, vesselTop, time, animated);
+      if (this.currentLevel().hasReserveNode) {
+        const reserveY = (sourceBottom + vesselTop) / 2 - 20;
+        const reserveH = 40;
+        const v1Y = (sourceBottom + reserveY) / 2;
+        const v2Y = (reserveY + reserveH + vesselTop) / 2;
+        this.drawSiphonValve(valve.x, v1Y, time, animated);
+        if (this.valveOpen) {
+          if (this.drainOpen) this.drawSiphonStream(valve.x, reserveY, v1Y + 14, time, animated);
+          else this.drawSiphonStream(valve.x, v1Y + 14, reserveY, time, animated);
+        }
+        this.drawReserveVessel(source.x, reserveY, sourceWidth, reserveH);
+        this.drawSiphonValve(valve.x, v2Y, time, animated);
+        if (this.valve2Open) {
+          if (this.drain2Open) this.drawSiphonStream(valve.x, vesselTop, v2Y + 14, time, animated);
+          else this.drawSiphonStream(valve.x, v2Y + 14, vesselTop, time, animated);
+        }
+        ctx.save();
+        ctx.font = "7px 'DM Mono', monospace";
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(240, 215, 177, .85)";
+        ctx.fillText("V1 · E/Q", valve.x - 18, v1Y + 3);
+        ctx.fillText("V2 · R/T", valve.x - 18, v2Y + 3);
+        ctx.restore();
+      } else {
+        this.drawSiphonValve(valve.x, valve.y, time, animated);
+        if (this.valveOpen) {
+          if (this.drainOpen) this.drawSiphonStream(valve.x, vesselTop, valve.y + 16, time, animated);
+          else this.drawSiphonStream(valve.x, valve.y + 16, vesselTop, time, animated);
+        }
       }
       this.drawSiphonVessel(vessel.x, vessel.y, vessel.width, vessel.height, time, animated);
 
@@ -2078,6 +2243,48 @@
         ctx.arc(valve.x, valve.y, 19 + (this.reduceMotion ? 0 : Math.sin(time * 3.2) * 2), 0, TAU);
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    drawReserveVessel(x, y, width, height) {
+      const ctx = this.ctx;
+      const level = this.currentLevel();
+      const fill = this.reserveWater / level.sourceCapacity;
+      const status = this.waterStatus(this.reserveWater, level.reserveTargetWater);
+      ctx.save();
+      ctx.fillStyle = "#523829";
+      ctx.strokeStyle = "rgba(232, 191, 142, .75)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2, y, width, height, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2 + 4, y + 4, width - 8, height - 8, 2);
+      ctx.clip();
+      const liqH = Math.max(0, height - 8) * fill;
+      if (liqH > 0) {
+        ctx.fillStyle = status === "excessive" ? "rgba(246, 176, 127, .92)"
+          : status === "correct" ? "rgba(130, 212, 160, .92)" : "rgba(128, 200, 224, .92)";
+        ctx.fillRect(x - width / 2 + 4, y + height - 4 - liqH, width - 8, liqH);
+      }
+      const targetY = y + height - 4 - (height - 8) * level.reserveTargetWater / level.sourceCapacity;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(255, 235, 190, .9)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x - width / 2 + 6, targetY);
+      ctx.lineTo(x + width / 2 - 6, targetY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.fillStyle = status === "correct" ? "#a6e2b7" : "rgba(227, 188, 144, .86)";
+      ctx.font = "7px 'DM Mono', monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(`RESERVE (${Math.floor(this.reserveWater)}/${level.reserveTargetWater}%)`, x - width / 2 - 8, y + height / 2 + 3);
       ctx.restore();
     }
 
