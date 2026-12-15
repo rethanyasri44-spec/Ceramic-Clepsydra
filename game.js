@@ -2,6 +2,7 @@
   "use strict";
 
   const START_LIVES = 3;
+  const GATE_OPEN_DURATION = 1.6;
   const TAU = Math.PI * 2;
   const GAME_STATE = Object.freeze({
     MENU: "MENU",
@@ -16,6 +17,7 @@
       sourceTargetWater: 25,
       targetWater: 75,
       sourceCapacity: 100,
+      balanceTolerance: 2,
       flowRate: 2.5,
       duration: 75,
       spawnBase: .9,
@@ -30,6 +32,7 @@
       sourceTargetWater: 25,
       targetWater: 75,
       sourceCapacity: 100,
+      balanceTolerance: 2,
       flowRate: 2.2,
       duration: 80,
       spawnBase: .72,
@@ -132,6 +135,9 @@
       this.flash = 0;
       this.valveOpen = false;
       this.drainOpen = false;
+      this.gateUnlocking = false;
+      this.gateOpen = false;
+      this.gateAnimationTime = 0;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.lastFrame = 0;
@@ -304,6 +310,9 @@
       this.sourceWater = this.currentLevel().sourceCapacity;
       this.valveOpen = false;
       this.drainOpen = false;
+      this.gateUnlocking = false;
+      this.gateOpen = false;
+      this.gateAnimationTime = 0;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.player.x = (this.width - this.player.width) / 2;
@@ -383,11 +392,11 @@
       const completed = this.stateManager.is(GAME_STATE.LEVEL_COMPLETE);
       const finalLevel = this.levelIndex === LEVELS.length - 1;
       if (completed) {
-        this.ui.endEyebrow.textContent = finalLevel ? "THE KILN'S LAST MEASURE" : "THE FIRST FIRING ENDURES";
-        this.ui.endTitle.textContent = finalLevel ? "Both fires are tended." : `Level ${this.levelIndex + 1} complete.`;
+        this.ui.endEyebrow.textContent = "THE WATER IS BALANCED";
+        this.ui.endTitle.textContent = "The ceramic gate opens.";
         this.ui.endCopy.textContent = finalLevel
-          ? "You balanced both water nodes. The clepsydra keeps its measure."
-          : `You balanced the two nodes. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
+          ? `Both vessel levels matched their targets within ${level.balanceTolerance}%, unlocking the gate automatically. The clepsydra keeps its measure.`
+          : `Both vessel levels matched their targets within ${level.balanceTolerance}%, unlocking the gate automatically. The bronze tempering awaits in level ${this.levelIndex + 2}.`;
         this.ui.endPrimaryLabel.textContent = finalLevel ? "Return to the kiln" : `Continue to level ${this.levelIndex + 2}`;
         this.ui.endRestart.hidden = false;
         this.ui.endRestart.textContent = "Replay this level";
@@ -456,6 +465,10 @@
       }
 
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
+      if (this.gateUnlocking) {
+        this.updateGate(dt);
+        return;
+      }
 
       this.particles = this.particles.filter((particle) => {
         particle.x += particle.vx * dt;
@@ -471,6 +484,10 @@
       this.updatePlayer(dt);
       this.player.invulnerable = Math.max(0, this.player.invulnerable - dt);
       this.updateSiphon(dt);
+      if (this.gateUnlocking) {
+        this.updateGate(dt);
+        return;
+      }
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
 
       this.spawnClock -= dt;
@@ -523,6 +540,7 @@
     }
 
     toggleSiphonValve() {
+      if (this.gateUnlocking || this.gateOpen || this.isWaterBalanced()) return;
       if (!this.isNearSiphonValve()) {
         this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVE";
         this.valveNoticeTime = 1.6;
@@ -531,20 +549,11 @@
       if (this.valveOpen) {
         this.valveOpen = false;
         this.drainOpen = false;
-        if (this.isWaterBalanced()) {
-          this.updateHud();
-          this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
-          return;
-        }
         this.valveNotice = this.isOverTransferred()
           ? "IMBALANCED · HOLD Q TO RETURN WATER"
           : "NODES NOT BALANCED · KEEP FILLING";
         this.valveNoticeTime = 1.6;
         this.updateHud();
-        return;
-      }
-      if (this.isWaterBalanced()) {
-        this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
         return;
       }
       if (this.isOverTransferred()) {
@@ -564,6 +573,7 @@
     }
 
     startSiphonDrain() {
+      if (this.gateUnlocking || this.gateOpen || this.isWaterBalanced()) return;
       if (!this.isNearSiphonValve()) {
         this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVE";
         this.valveNoticeTime = 1.6;
@@ -586,7 +596,7 @@
     }
 
     waterStatus(water, target) {
-      const tolerance = 3;
+      const tolerance = this.currentLevel().balanceTolerance;
       if (water < target - tolerance) return "low";
       if (water > target + tolerance) return "excessive";
       return "correct";
@@ -600,25 +610,54 @@
 
     isOverTransferred() {
       const level = this.currentLevel();
-      return this.water > level.targetWater + 3 || this.sourceWater < level.sourceTargetWater - 3;
+      return this.water > level.targetWater + level.balanceTolerance ||
+        this.sourceWater < level.sourceTargetWater - level.balanceTolerance;
     }
 
     updateSiphon(dt) {
       this.updateValveHint(dt);
-      if (!this.valveOpen) return;
+      if (this.valveOpen) {
+        const level = this.currentLevel();
+        const transferred = this.drainOpen
+          ? Math.min(level.flowRate * dt, this.water, level.sourceCapacity - this.sourceWater)
+          : Math.min(level.flowRate * dt, this.sourceWater, level.sourceCapacity - this.water);
+        if (transferred <= 0) {
+          if (this.drainOpen) this.stopSiphonDrain();
+          else this.valveOpen = false;
+        } else {
+          this.water += this.drainOpen ? -transferred : transferred;
+          this.sourceWater += this.drainOpen ? transferred : -transferred;
+          this.updateHud();
+        }
+      }
+      if (this.isWaterBalanced()) this.beginGateUnlock();
+    }
 
-      const level = this.currentLevel();
-      const transferred = this.drainOpen
-        ? Math.min(level.flowRate * dt, this.water, level.sourceCapacity - this.sourceWater)
-        : Math.min(level.flowRate * dt, this.sourceWater, level.sourceCapacity - this.water);
-      if (transferred <= 0) {
-        if (this.drainOpen) this.stopSiphonDrain();
-        else this.valveOpen = false;
+    beginGateUnlock() {
+      if (!this.stateManager.is(GAME_STATE.PLAYING) || this.timeLeft <= 0 ||
+          this.gateUnlocking || this.gateOpen || !this.isWaterBalanced()) return;
+      this.gateUnlocking = true;
+      this.gateAnimationTime = 0;
+      this.valveOpen = false;
+      this.drainOpen = false;
+      this.valveNotice = "BALANCE VERIFIED · THE CERAMIC GATE IS OPENING";
+      this.valveNoticeTime = GATE_OPEN_DURATION;
+      this.ui.status.textContent = this.valveNotice;
+    }
+
+    updateGate(dt) {
+      if (!this.gateUnlocking) return;
+      if (!this.isWaterBalanced()) {
+        this.gateUnlocking = false;
+        this.gateAnimationTime = 0;
         return;
       }
-      this.water += this.drainOpen ? -transferred : transferred;
-      this.sourceWater += this.drainOpen ? transferred : -transferred;
-      this.updateHud();
+      this.gateAnimationTime = Math.min(GATE_OPEN_DURATION, this.gateAnimationTime + dt);
+      if (this.gateAnimationTime >= GATE_OPEN_DURATION) {
+        this.gateUnlocking = false;
+        this.gateOpen = true;
+        this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
+      }
     }
 
     updateValveHint(dt) {
@@ -628,7 +667,7 @@
       } else if (this.isNearSiphonValve()) {
         this.ui.status.textContent = this.valveOpen
           ? this.drainOpen ? "RELEASING Q STOPS RETURN FLOW" : "PRESS E TO STOP SOURCE → RECEIVER FLOW"
-          : this.isWaterBalanced() ? "PRESS E TO CONFIRM THE BALANCE"
+          : this.isWaterBalanced() ? "BALANCE VERIFIED · GATE UNLOCKING"
             : this.isOverTransferred() ? "HOLD Q TO RETURN WATER TO SOURCE"
               : "PRESS E TO TRANSFER WATER TO RECEIVER";
       } else if (this.valveOpen) {
@@ -824,6 +863,7 @@
         ctx.fill();
       }
       ctx.globalAlpha = 1;
+      this.drawCeramicGate();
     }
 
     drawKilnColumns(x, y, width, height) {
@@ -918,6 +958,110 @@
         }
         this.drawGear(x + gateWidth / 2, gateY + gateHeight + 13, 10, 8);
       }
+    }
+
+    drawCeramicGate() {
+      const ctx = this.ctx;
+      const width = Math.min(128, Math.max(90, this.width * .11));
+      const height = Math.min(152, Math.max(112, this.height * .19));
+      const x = (this.width - width) / 2;
+      const y = this.environment.groundY - height - 6;
+      const progress = this.gateOpen ? 1 : this.gateUnlocking
+        ? this.clamp(this.gateAnimationTime / GATE_OPEN_DURATION, 0, 1)
+        : 0;
+      const easedProgress = 1 - Math.pow(1 - progress, 3);
+      const innerX = x + 7;
+      const innerY = y + 7;
+      const innerWidth = width - 14;
+      const innerHeight = height - 14;
+      const panelWidth = innerWidth / 2 + 1;
+      const panelShift = easedProgress * panelWidth;
+      const stateLabel = this.gateOpen ? "OPEN" : this.gateUnlocking ? "UNLOCKING" : "LOCKED";
+
+      ctx.save();
+      ctx.shadowColor = this.gateUnlocking ? "rgba(145, 208, 166, .75)" : "rgba(0, 0, 0, .55)";
+      ctx.shadowBlur = this.gateUnlocking ? 18 : 10;
+      const frame = ctx.createLinearGradient(x, y, x + width, y);
+      frame.addColorStop(0, "#43291f");
+      frame.addColorStop(.24, "#d0a36d");
+      frame.addColorStop(.5, "#765039");
+      frame.addColorStop(.76, "#d0a36d");
+      frame.addColorStop(1, "#43291f");
+      ctx.fillStyle = frame;
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, height, 8);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(19, 13, 10, .94)";
+      ctx.beginPath();
+      ctx.roundRect(innerX, innerY, innerWidth, innerHeight, 4);
+      ctx.fill();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(innerX, innerY, innerWidth, innerHeight, 4);
+      ctx.clip();
+      const leftPanel = ctx.createLinearGradient(innerX, 0, innerX + panelWidth, 0);
+      leftPanel.addColorStop(0, "#482b22");
+      leftPanel.addColorStop(.5, "#b36d49");
+      leftPanel.addColorStop(1, "#69402d");
+      ctx.fillStyle = leftPanel;
+      ctx.beginPath();
+      ctx.roundRect(innerX - panelShift, innerY, panelWidth, innerHeight, 3);
+      ctx.fill();
+      const rightPanel = ctx.createLinearGradient(innerX + panelWidth, 0, innerX + innerWidth, 0);
+      rightPanel.addColorStop(0, "#69402d");
+      rightPanel.addColorStop(.5, "#b36d49");
+      rightPanel.addColorStop(1, "#482b22");
+      ctx.fillStyle = rightPanel;
+      ctx.beginPath();
+      ctx.roundRect(innerX + panelWidth - 1 + panelShift, innerY, panelWidth, innerHeight, 3);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(235, 192, 143, .7)";
+      ctx.lineWidth = 1;
+      for (let panel = 0; panel < 2; panel += 1) {
+        const panelX = panel === 0 ? innerX - panelShift : innerX + panelWidth - 1 + panelShift;
+        const centerX = panelX + panelWidth / 2;
+        ctx.strokeRect(panelX + 6, innerY + 7, panelWidth - 12, innerHeight - 14);
+        for (const motifY of [innerY + 17, innerY + innerHeight - 17]) {
+          ctx.beginPath();
+          ctx.arc(centerX, motifY, 3, 0, TAU);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      if (progress < .72) {
+        const lockAlpha = 1 - easedProgress;
+        ctx.globalAlpha = lockAlpha;
+        ctx.fillStyle = this.gateUnlocking ? "#9bd5ae" : "#c99a65";
+        ctx.strokeStyle = "rgba(38, 24, 17, .9)";
+        ctx.lineWidth = 2;
+        const lockX = this.width / 2;
+        const lockY = y + height * .53;
+        ctx.beginPath();
+        ctx.arc(lockX, lockY - 2, 4, Math.PI, 0);
+        ctx.stroke();
+        ctx.fillRect(lockX - 5, lockY - 1, 10, 9);
+        ctx.fillStyle = "#281b14";
+        ctx.beginPath();
+        ctx.arc(lockX, lockY + 2, 1.4, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.strokeStyle = "rgba(241, 202, 154, .85)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, height, 8);
+      ctx.stroke();
+      ctx.textAlign = "center";
+      ctx.font = "7px 'DM Mono', monospace";
+      ctx.letterSpacing = "1px";
+      ctx.fillStyle = this.gateUnlocking || this.gateOpen ? "#b9e3c2" : "rgba(235, 197, 153, .86)";
+      ctx.fillText(`CERAMIC GATE - ${stateLabel}`, this.width / 2, y - 10);
+      ctx.restore();
     }
 
     drawGear(x, y, radius, teeth) {
