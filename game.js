@@ -8,6 +8,8 @@
   const BLOCK_SNAP_GAP = 22;
   const BLOCK_PAIR_TOLERANCE = 4;
   const BRIDGE_FORM_DURATION = .45;
+  const CRACK_WARNING_DURATION = 1.6;
+  const CRACK_ACTIVE_DURATION = 2.0;
   const BLOCK_KEY_SPEED = 240;
   const POLARITY = Object.freeze({
     POSITIVE: "positive",
@@ -54,7 +56,7 @@
       hazardChance: .3,
       emberSpeed: 225,
       extraPlatforms: true,
-      thermalCracks: false,
+      thermalCracks: true,
       showBeginnerGuide: false,
       requiredPairs: 2
     }
@@ -150,6 +152,7 @@
       this.keys = new Set();
       this.shiftPressed = false;
       this.items = [];
+      this.thermalCracks = [];
       this.blocks = [];
       this.magnetLinks = [];
       this.blockConnections = [];
@@ -393,6 +396,7 @@
       this.spawnClock = level.spawnBase * .7;
       this.elapsed = 0;
       this.items = [];
+      this.thermalCracks = [];
       this.blocks = [];
       this.magnetLinks = [];
       this.blockConnections = [];
@@ -430,6 +434,7 @@
       this.player.invulnerable = 0;
       this.flash = 0;
       this.spawnLevelBlocks();
+      this.spawnThermalCracks();
       this.evaluatePolarityConnections(false);
       this.stateManager.transition(GAME_STATE.PLAYING);
       this.updateHud();
@@ -645,6 +650,8 @@
       this.updateBlocks(dt);
       this.updatePlayer(dt);
       this.player.invulnerable = Math.max(0, this.player.invulnerable - dt);
+      this.updateThermalCracks(dt);
+      if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
       this.updateSiphon(dt);
       if (this.gateUnlocking) this.updateGate(dt);
       if (this.gateOpen && this.isPlayerAtExitGate()) {
@@ -1579,6 +1586,7 @@
       ctx.clearRect(0, 0, w, h);
       this.drawKiln(time);
       this.drawEmbers(time);
+      this.drawThermalCracks(time);
       this.drawBlocks(time);
       this.drawItems();
       this.drawPlayer();
@@ -2681,6 +2689,135 @@
       ctx.arc(7, 15, 1.5, 0, TAU);
       ctx.fill();
       ctx.restore();
+    }
+
+    spawnThermalCracks() {
+      const level = this.currentLevel();
+      if (!level.thermalCracks) {
+        this.thermalCracks = [];
+        return;
+      }
+      const crackWidth = Math.min(82, Math.max(54, this.width * .07));
+      const positions = [this.width * .31 - crackWidth / 2, this.width * .69 - crackWidth / 2];
+      this.thermalCracks = positions.map((x, idx) => ({
+        id: idx + 1,
+        x: this.clamp(x, this.environment.left + 20, this.environment.right - crackWidth - 20),
+        width: crackWidth,
+        state: "dormant",
+        timer: 1.2 + idx * 1.4,
+        dormantDuration: 2.6 + idx * .5
+      }));
+    }
+
+    updateThermalCracks(dt) {
+      if (this.thermalCracks.length === 0) return;
+      const groundY = this.environment.groundY;
+      const player = this.player;
+
+      for (const crack of this.thermalCracks) {
+        crack.timer -= dt;
+        if (crack.timer <= 0) {
+          if (crack.state === "dormant") {
+            crack.state = "warning";
+            crack.timer = CRACK_WARNING_DURATION;
+            this.burst(crack.x + crack.width / 2, groundY - 4, "#f2a25a", 6);
+          } else if (crack.state === "warning") {
+            crack.state = "active";
+            crack.timer = CRACK_ACTIVE_DURATION;
+            this.burst(crack.x + crack.width / 2, groundY - 6, "#ff7847", 12);
+          } else {
+            crack.state = "dormant";
+            crack.timer = crack.dormantDuration;
+          }
+        }
+
+        if (crack.state === "active") {
+          const overlapsX = player.x + player.width > crack.x + 6 && player.x < crack.x + crack.width - 6;
+          const onFloor = player.y + player.height >= groundY - 6;
+          if (overlapsX && onFloor && player.invulnerable <= 0) {
+            this.lives -= 1;
+            this.flash = 1;
+            player.invulnerable = 1.15;
+            player.vy = -340;
+            player.vx = (player.x + player.width / 2 < crack.x + crack.width / 2) ? -180 : 180;
+            player.grounded = false;
+            player.coyoteTime = 0;
+            this.valveNotice = "BURNED BY ACTIVE THERMAL CRACK!";
+            this.noticeTone = "error";
+            this.valveNoticeTime = 1.8;
+            this.burst(player.x + player.width / 2, groundY - 6, "#ff683b", 16);
+            this.updateHud();
+            if (this.lives <= 0) {
+              this.stateManager.transition(GAME_STATE.GAME_OVER);
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    drawThermalCracks(time) {
+      if (this.thermalCracks.length === 0) return;
+      const ctx = this.ctx;
+      const y = this.environment.groundY;
+      const anim = this.reduceMotion ? 0 : time;
+
+      for (const crack of this.thermalCracks) {
+        const { x, width, state, timer } = crack;
+        const cx = x + width / 2;
+        ctx.save();
+
+        if (state === "warning" || state === "active") {
+          const intensity = state === "active" ? .68 + Math.sin(anim * 12) * .16 : .28 + Math.sin(anim * 8) * .15;
+          const glow = ctx.createRadialGradient(cx, y, 4, cx, y, width * .75);
+          glow.addColorStop(0, state === "active" ? `rgba(255, 110, 54, ${intensity})` : `rgba(245, 174, 79, ${intensity})`);
+          glow.addColorStop(1, "rgba(255, 90, 40, 0)");
+          ctx.fillStyle = glow;
+          ctx.fillRect(x - 18, y - 34, width + 36, 42);
+        }
+
+        // Jagged fissure line on the kiln floor
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = state === "active" ? "#ffbfa3" : state === "warning" ? "#ffd27a" : "rgba(182, 102, 58, .55)";
+        ctx.lineWidth = state === "active" ? 3.5 : state === "warning" ? 2.5 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x + 4, y + 1);
+        ctx.lineTo(x + width * .28, y + 5);
+        ctx.lineTo(x + width * .52, y - 1);
+        ctx.lineTo(x + width * .74, y + 5);
+        ctx.lineTo(x + width - 4, y + 1);
+        ctx.stroke();
+
+        if (state === "warning") {
+          const frac = 1 - this.clamp(timer / CRACK_WARNING_DURATION, 0, 1);
+          ctx.fillStyle = "rgba(22, 14, 10, .85)";
+          ctx.fillRect(cx - 24, y - 22, 48, 5);
+          ctx.fillStyle = "#f5b04f";
+          ctx.fillRect(cx - 24, y - 22, 48 * frac, 5);
+          ctx.font = "8px 'DM Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#ffd88a";
+          ctx.fillText("▲ HEAT SURGE", cx, y - 27);
+        } else if (state === "active") {
+          for (let f = 0; f < 4; f += 1) {
+            const fx = x + width * (.18 + f * .21);
+            const fh = 14 + (this.reduceMotion ? 0 : Math.sin(anim * 16 + f * 2) * 5);
+            ctx.fillStyle = "rgba(255, 128, 58, .86)";
+            ctx.beginPath();
+            ctx.moveTo(fx - 5, y + 1);
+            ctx.lineTo(fx, y - fh);
+            ctx.lineTo(fx + 5, y + 1);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.font = "8px 'DM Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#ffb89e";
+          ctx.fillText("THERMAL CRACK · ACTIVE", cx, y - 24);
+        }
+        ctx.restore();
+      }
     }
 
     drawBlocks(time) {
