@@ -44,12 +44,12 @@
     },
     {
       name: "THE BRONZE TEMPERING",
-      sourceTargetWater: 25,
-      targetWater: 75,
+      sourceTargetWater: 35,
+      targetWater: 65,
       sourceCapacity: 100,
       balanceTolerance: 2,
-      flowRate: 2.2,
-      duration: 80,
+      flowRate: 3.2,
+      duration: 95,
       spawnBase: .72,
       spawnMinimum: .37,
       spawnJitter: .2,
@@ -895,7 +895,12 @@
       } else if (this.invalidPairLinks.length > 0) {
         this.ui.status.textContent = "INVALID PAIR · SAME POLARITY CANNOT FORM A STABLE BRIDGE";
         tone = "error";
-      } else if (this.isNearSiphonValve()) {
+      } else {
+        const warningCrack = this.thermalCracks.find((c) => c.state === "warning");
+        if (warningCrack && !this.isNearSiphonValve() && !this.valveOpen) {
+          this.ui.status.textContent = `⚠ THERMAL CRACK SURGE IN ${Math.max(0, warningCrack.timer).toFixed(1)}s`;
+          tone = "error";
+        } else if (this.isNearSiphonValve()) {
         this.ui.status.textContent = this.valveOpen
           ? this.drainOpen
             ? this.isWaterBalanced() ? "IN TARGET · RELEASE Q TO LOCK BALANCE" : "RELEASING Q STOPS RETURN FLOW"
@@ -914,6 +919,7 @@
         this.ui.status.textContent = `PAIR OPPOSITE POLARITY BLOCKS (${this.pairedCount}/${this.currentLevel().requiredPairs}) TO OPEN GATE`;
       } else {
         this.ui.status.textContent = "WALK RIGHT TO THE BRONZE VALVE";
+      }
       }
       this.ui.status.dataset.state = tone;
     }
