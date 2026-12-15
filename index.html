@@ -10,7 +10,7 @@
 </head>
 <body>
   <main class="game-shell">
-    <canvas id="game-canvas" aria-label="Ceramic Clepsydra game. Open the siphon valve to fill the vessel, and avoid falling embers."></canvas>
+    <canvas id="game-canvas" aria-label="Ceramic Clepsydra game. Balance two connected water vessels with the fill and return controls, and avoid falling embers."></canvas>
 
     <header class="hud" id="hud" aria-live="polite" hidden>
       <div class="hud-brand">
@@ -18,10 +18,13 @@
         <strong>Ceramic Clepsydra</strong>
       </div>
       <div class="hud-stats">
-        <div class="stat">
-          <span class="stat-label">VESSEL</span>
-          <span class="stat-value"><span id="water-count">0</span><span class="stat-divider"> / <span id="water-target">100</span>%</span></span>
-          <span class="water-track"><span id="water-fill"></span></span>
+        <div class="stat water-stat" id="water-stat">
+          <span class="stat-label">RECEIVING VESSEL</span>
+          <span class="stat-value water-readout"><span id="water-count">0</span><span class="stat-divider"> / <span id="water-target">75</span>%</span></span>
+          <span class="water-meter" role="meter" aria-label="Receiving vessel water level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 percent, low">
+            <span class="water-track"><span id="water-fill"></span><i id="water-target-marker" aria-hidden="true"></i></span>
+          </span>
+          <span class="water-status" id="water-status" aria-live="polite">LOW · FILL</span>
         </div>
         <div class="stat">
           <span class="stat-label">REMAINING</span>
@@ -53,7 +56,7 @@
           <div class="menu-controls">
             <span>MOVE <kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></span>
             <span>JUMP <kbd>W</kbd> / <kbd>SPACE</kbd></span>
-            <span>VALVE <kbd>E</kbd></span>
+            <span>FILL <kbd>E</kbd> · RETURN <kbd>Q</kbd></span>
           </div>
         </nav>
       </div>
@@ -65,7 +68,7 @@
         <h2>How to play</h2>
         <p class="intro-copy">The clepsydra is thirsty. Guide the keeper through the kiln and fill the vessel before time runs out.</p>
         <div class="instruction-list">
-          <div><span class="instruction-mark water-mark" aria-hidden="true">E</span><p><b>Tend the siphon</b><br>Stand by the bronze valve and press <kbd>E</kbd> to open or close it. The vessel fills only while the valve is open.</p></div>
+          <div><span class="instruction-mark water-mark" aria-hidden="true">E</span><p><b>Balance the connected vessels</b><br>Stand by the bronze valve. Press <kbd>E</kbd> to start or stop filling; hold <kbd>Q</kbd> to return water to the source. Stop when the receiving vessel is in the target band.</p></div>
           <div><span class="instruction-mark ember-mark" aria-hidden="true">✦</span><p><b>Keep clear of embers</b><br>Each cinder that reaches the keeper costs a life.</p></div>
           <div><span class="instruction-mark" aria-hidden="true">↔</span><p><b>Run and jump</b><br>Move with <kbd>A</kbd> / <kbd>D</kbd> or arrow keys. Jump with <kbd>W</kbd> or <kbd>SPACE</kbd>. Land on the stone shelves.</p></div>
         </div>

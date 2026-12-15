@@ -13,7 +13,7 @@
   const LEVELS = Object.freeze([
     {
       name: "THE FIRST FIRING",
-      targetWater: 100,
+      targetWater: 75,
       sourceCapacity: 100,
       flowRate: 2.5,
       duration: 75,
@@ -26,7 +26,7 @@
     },
     {
       name: "THE BRONZE TEMPERING",
-      targetWater: 100,
+      targetWater: 75,
       sourceCapacity: 100,
       flowRate: 2.2,
       duration: 80,
@@ -86,6 +86,10 @@
         water: document.getElementById("water-count"),
         waterTarget: document.getElementById("water-target"),
         waterFill: document.getElementById("water-fill"),
+        waterMeter: document.querySelector(".water-meter"),
+        waterStat: document.getElementById("water-stat"),
+        waterTargetMarker: document.getElementById("water-target-marker"),
+        waterStatus: document.getElementById("water-status"),
         time: document.getElementById("time-count"),
         lives: document.getElementById("lives-count"),
         endEyebrow: document.getElementById("end-eyebrow"),
@@ -118,6 +122,7 @@
       this.elapsed = 0;
       this.flash = 0;
       this.valveOpen = false;
+      this.drainOpen = false;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.lastFrame = 0;
@@ -151,12 +156,16 @@
         if (key === "e" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.toggleSiphonValve();
         }
+        if (key === "q" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.startSiphonDrain();
+        }
         this.keys.add(key);
         if (event.key === "Escape") this.togglePause();
       });
       window.addEventListener("keyup", (event) => {
         const key = event.key.toLowerCase();
         this.keys.delete(key);
+        if (key === "q" && this.drainOpen) this.stopSiphonDrain();
         if (this.stateManager.is(GAME_STATE.PLAYING) &&
             (key === "w" || event.code === "Space") && this.player.vy < -140) {
           this.player.vy *= .55;
@@ -285,6 +294,7 @@
       this.keys.clear();
       this.sourceWater = this.currentLevel().sourceCapacity;
       this.valveOpen = false;
+      this.drainOpen = false;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.player.x = (this.width - this.player.width) / 2;
@@ -355,6 +365,7 @@
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
       this.keys.clear();
       this.player.jumpBuffer = 0;
+      if (this.drainOpen) this.stopSiphonDrain();
       this.stateManager.transition(GAME_STATE.PAUSED);
     }
 
@@ -386,9 +397,18 @@
 
     updateHud() {
       const level = this.currentLevel();
+      const capacity = level.sourceCapacity;
+      const status = this.waterStatus();
+      const waterPercent = this.clamp(this.water / capacity * 100, 0, 100);
       this.ui.water.textContent = String(Math.floor(this.water));
       this.ui.waterTarget.textContent = String(level.targetWater);
-      this.ui.waterFill.style.width = `${Math.min(100, this.water / level.targetWater * 100)}%`;
+      this.ui.waterFill.style.width = `${waterPercent}%`;
+      this.ui.waterTargetMarker.style.left = `${this.clamp(level.targetWater / capacity * 100, 0, 100)}%`;
+      this.ui.waterStat.dataset.state = status;
+      this.ui.waterStatus.textContent = status === "correct" ? "IN TARGET" : status === "excessive" ? "EXCESSIVE" : "LOW · FILL";
+      this.ui.waterMeter.setAttribute("aria-valuemax", String(capacity));
+      this.ui.waterMeter.setAttribute("aria-valuenow", String(Math.round(waterPercent)));
+      this.ui.waterMeter.setAttribute("aria-valuetext", `${Math.floor(this.water)} percent, ${status}`);
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
       this.ui.levelLabel.textContent = `LEVEL ${this.levelIndex + 1} · ${level.name.replace("THE ", "")}`;
       this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
@@ -488,14 +508,69 @@
         this.valveNoticeTime = 1.6;
         return;
       }
-      if (!this.valveOpen && (this.sourceWater <= 0 || this.water >= this.currentLevel().targetWater)) {
+      if (this.valveOpen) {
+        this.valveOpen = false;
+        this.drainOpen = false;
+        const status = this.waterStatus();
+        if (status === "correct") {
+          this.updateHud();
+          this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
+          return;
+        }
+        this.valveNotice = status === "excessive" ? "EXCESS WATER · HOLD Q TO RETURN IT" : "LEVEL LOW · KEEP FILLING";
+        this.valveNoticeTime = 1.6;
+        this.updateHud();
+        return;
+      }
+      const status = this.waterStatus();
+      if (status === "correct") {
+        this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
+        return;
+      }
+      if (status === "excessive") {
+        this.valveNotice = "EXCESS WATER · HOLD Q TO RETURN IT";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      if (this.sourceWater <= 0) {
         this.valveNotice = "THE SOURCE IS EMPTY";
         this.valveNoticeTime = 1.6;
         return;
       }
-      this.valveOpen = !this.valveOpen;
-      this.valveNotice = this.valveOpen ? "SIPHON OPEN · WATER FLOWING" : "SIPHON CLOSED · FLOW STOPPED";
+      this.valveOpen = true;
+      this.drainOpen = false;
+      this.valveNotice = "SIPHON OPEN · FILLING";
       this.valveNoticeTime = 1.6;
+    }
+
+    startSiphonDrain() {
+      if (!this.isNearSiphonValve()) {
+        this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVE";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      if (this.water <= 0) {
+        this.valveNotice = "THE RECEIVING VESSEL IS EMPTY";
+        this.valveNoticeTime = 1.6;
+        return;
+      }
+      this.valveOpen = true;
+      this.drainOpen = true;
+      this.valveNotice = "RETURNING WATER · RELEASE Q TO STOP";
+      this.valveNoticeTime = 1.6;
+    }
+
+    stopSiphonDrain() {
+      this.valveOpen = false;
+      this.drainOpen = false;
+    }
+
+    waterStatus() {
+      const level = this.currentLevel();
+      const tolerance = 3;
+      if (this.water < level.targetWater - tolerance) return "low";
+      if (this.water > level.targetWater + tolerance) return "excessive";
+      return "correct";
     }
 
     updateSiphon(dt) {
@@ -503,22 +578,17 @@
       if (!this.valveOpen) return;
 
       const level = this.currentLevel();
-      const remaining = level.targetWater - this.water;
-      const transferred = Math.min(level.flowRate * dt, this.sourceWater, remaining);
+      const transferred = this.drainOpen
+        ? Math.min(level.flowRate * dt, this.water, level.sourceCapacity - this.sourceWater)
+        : Math.min(level.flowRate * dt, this.sourceWater, level.sourceCapacity - this.water);
       if (transferred <= 0) {
-        this.valveOpen = false;
+        if (this.drainOpen) this.stopSiphonDrain();
+        else this.valveOpen = false;
         return;
       }
-      this.water += transferred;
-      this.sourceWater -= transferred;
+      this.water += this.drainOpen ? -transferred : transferred;
+      this.sourceWater += this.drainOpen ? transferred : -transferred;
       this.updateHud();
-      if (this.water >= level.targetWater) {
-        this.water = level.targetWater;
-        this.sourceWater = 0;
-        this.valveOpen = false;
-        this.updateHud();
-        this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
-      }
     }
 
     updateValveHint(dt) {
@@ -526,7 +596,9 @@
         this.valveNoticeTime = Math.max(0, this.valveNoticeTime - dt);
         this.ui.status.textContent = this.valveNotice;
       } else if (this.isNearSiphonValve()) {
-        this.ui.status.textContent = this.valveOpen ? "PRESS E TO CLOSE THE VALVE" : "PRESS E TO OPEN THE VALVE";
+        this.ui.status.textContent = this.valveOpen
+          ? this.drainOpen ? "RELEASING Q STOPS RETURN FLOW" : "PRESS E TO CLOSE THE VALVE"
+          : this.waterStatus() === "excessive" ? "HOLD Q TO RETURN WATER · E TO CONFIRM" : this.waterStatus() === "correct" ? "PRESS E TO CONFIRM THE LEVEL" : "PRESS E TO FILL · STOP IN THE TARGET BAND";
       } else if (this.valveOpen) {
         this.ui.status.textContent = `SIPHON OPEN · ${Math.floor(this.water)}%`;
       } else {
@@ -951,7 +1023,7 @@
       const siphon = this.environment.siphon;
       const { source, valve, vessel } = siphon;
       const sourceWidth = Math.min(78, Math.max(60, this.width * .075));
-      const sourceHeight = 38;
+      const sourceHeight = 52;
       const sourceBottom = source.y + sourceHeight;
       const vesselTop = vessel.y - vessel.height + 8;
       const animated = this.stateManager.is(GAME_STATE.PLAYING) && !this.reduceMotion;
@@ -982,7 +1054,10 @@
 
       this.drawSiphonSource(source.x, source.y, sourceWidth, sourceHeight, time, animated);
       this.drawSiphonValve(valve.x, valve.y, time, animated);
-      if (this.valveOpen) this.drawSiphonStream(valve.x, valve.y + 16, vesselTop, time, animated);
+      if (this.valveOpen) {
+        if (this.drainOpen) this.drawSiphonStream(valve.x, vesselTop, valve.y + 16, time, animated);
+        else this.drawSiphonStream(valve.x, valve.y + 16, vesselTop, time, animated);
+      }
       this.drawSiphonVessel(vessel.x, vessel.y, vessel.width, vessel.height, time, animated);
 
       ctx.save();
@@ -991,8 +1066,8 @@
       ctx.letterSpacing = "1px";
       ctx.fillStyle = this.isNearSiphonValve() ? "#f0d7b1" : "rgba(219, 180, 136, .72)";
       const valvePrompt = this.isNearSiphonValve()
-        ? `E · ${this.valveOpen ? "CLOSE" : "OPEN"}`
-        : this.valveOpen ? "FLOWING" : "VALVE";
+        ? this.valveOpen ? this.drainOpen ? "Q · RETURN" : "E · CLOSE" : "E · FILL"
+        : this.valveOpen ? this.drainOpen ? "RETURNING" : "FLOWING" : "VALVE";
       ctx.fillText(valvePrompt, valve.x, valve.y - 23);
       ctx.restore();
     }
@@ -1113,7 +1188,7 @@
       ctx.save();
       const top = groundY - height;
       const half = width / 2;
-      const fill = this.water / this.currentLevel().targetWater;
+      const fill = this.water / this.currentLevel().sourceCapacity;
       const waterHeight = Math.max(0, height - 18) * fill;
       const surfaceY = groundY - 8 - waterHeight;
       const clay = ctx.createLinearGradient(x - half, 0, x + half, 0);
@@ -1140,17 +1215,38 @@
       ctx.closePath();
       ctx.clip();
       if (waterHeight > 0) {
+        const status = this.waterStatus();
         const liquid = ctx.createLinearGradient(0, surfaceY, 0, groundY);
-        liquid.addColorStop(0, "rgba(153, 217, 204, .92)");
-        liquid.addColorStop(.45, "rgba(81, 163, 160, .9)");
-        liquid.addColorStop(1, "rgba(43, 107, 111, .96)");
+        if (status === "excessive") {
+          liquid.addColorStop(0, "rgba(246, 176, 127, .95)");
+          liquid.addColorStop(.45, "rgba(205, 107, 77, .92)");
+          liquid.addColorStop(1, "rgba(132, 58, 48, .96)");
+        } else if (status === "correct") {
+          liquid.addColorStop(0, "rgba(178, 232, 183, .95)");
+          liquid.addColorStop(.45, "rgba(99, 174, 133, .92)");
+          liquid.addColorStop(1, "rgba(49, 112, 90, .96)");
+        } else {
+          liquid.addColorStop(0, "rgba(153, 217, 232, .92)");
+          liquid.addColorStop(.45, "rgba(81, 163, 180, .9)");
+          liquid.addColorStop(1, "rgba(43, 107, 128, .96)");
+        }
         ctx.fillStyle = liquid;
         ctx.fillRect(x - half, surfaceY, width, groundY - surfaceY);
-        ctx.fillStyle = "rgba(198, 238, 219, .84)";
+        ctx.fillStyle = status === "excessive" ? "rgba(255, 213, 182, .9)"
+          : status === "correct" ? "rgba(218, 255, 214, .9)" : "rgba(198, 238, 245, .84)";
         ctx.beginPath();
         ctx.ellipse(x, surfaceY + (animated ? Math.sin(time * 3) * 1.3 : 0), half * .72, 3.2, 0, 0, TAU);
         ctx.fill();
       }
+      const targetY = groundY - 8 - (height - 18) * this.currentLevel().targetWater / this.currentLevel().sourceCapacity;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(255, 235, 190, .9)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x - half + 12, targetY);
+      ctx.lineTo(x + half - 12, targetY);
+      ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
 
       ctx.strokeStyle = "rgba(230, 184, 133, .84)";
@@ -1173,6 +1269,10 @@
       ctx.fillStyle = "rgba(236, 190, 140, .75)";
       ctx.fillRect(x - half * .58, groundY - 13, width * .16, 2);
       ctx.fillRect(x + half * .42, groundY - 13, width * .16, 2);
+      ctx.fillStyle = "rgba(246, 226, 190, .76)";
+      ctx.font = "7px 'DM Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("RECEIVER", x, top - 8);
       ctx.restore();
     }
 
