@@ -102,6 +102,46 @@
         { a: 3, b: 4, bayIndex: 1 },
         { a: 5, b: 6, bayIndex: 2 }
       ]
+    },
+    {
+      name: "THE HIDDEN AQUEDUCT",
+      sourceTargetWater: 20,
+      targetWater: 45,
+      reserveTargetWater: 35,
+      gateWindow: 8,
+      hasReserveNode: true,
+      sourceCapacity: 100,
+      balanceTolerance: 2,
+      flowRate: 5,
+      duration: 125,
+      spawnBase: .82,
+      spawnMinimum: .45,
+      spawnJitter: .16,
+      hazardChance: .16,
+      emberSpeed: 205,
+      startingLives: 6,
+      hitInvulnerability: 2.2,
+      spawnProtection: 3,
+      extraPlatforms: true,
+      platformCount: 4,
+      movingPlatforms: [1, 3],
+      hiddenMechanism: true,
+      thermalCracks: true,
+      showBeginnerGuide: false,
+      challengeStage: true,
+      optionalChallenge: {
+        reserveTarget: 35,
+        holdDuration: 4,
+        gateBonus: 4
+      },
+      blockMagnetRange: 44,
+      requiredPairs: 4,
+      requiredBlockConnections: [
+        { a: 1, b: 2, bayIndex: 0 },
+        { a: 3, b: 4, bayIndex: 1 },
+        { a: 5, b: 6, bayIndex: 2 },
+        { a: 7, b: 8, bayIndex: 3 }
+      ]
     }
   ]);
   const ALLOWED_TRANSITIONS = Object.freeze({
@@ -203,8 +243,10 @@
         introBack: document.getElementById("intro-back-button"),
         levelOneButton: document.getElementById("level-1-button"),
         levelTwoButton: document.getElementById("level-2-button"),
+        levelThreeButton: document.getElementById("level-3-button"),
         levelOneState: document.getElementById("level-1-state"),
         levelTwoState: document.getElementById("level-2-state"),
+        levelThreeState: document.getElementById("level-3-state"),
         pauseButton: document.getElementById("pause-button"),
         soundToggle: document.getElementById("sound-toggle"),
         soundMuted: document.getElementById("sound-muted"),
@@ -244,6 +286,8 @@
       this.shiftPressed = false;
       this.items = [];
       this.thermalCracks = [];
+      this.hiddenMechanisms = [];
+      this.hiddenMechanismActive = false;
       this.blocks = [];
       this.magnetLinks = [];
       this.blockConnections = [];
@@ -350,6 +394,9 @@
         if (key === "f" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.selectNearestBlock();
         }
+        if (key === "c" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.toggleHiddenMechanism();
+        }
         if (key === "x" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING) && this.selectedBlockId !== null) {
           this.deselectBlock();
         }
@@ -390,6 +437,7 @@
       document.getElementById("level-select-back-button").addEventListener("click", () => this.setMenuView("main"));
       this.ui.levelOneButton.addEventListener("click", () => this.beginLevelIntro(0));
       this.ui.levelTwoButton.addEventListener("click", () => this.beginLevelIntro(1));
+      this.ui.levelThreeButton.addEventListener("click", () => this.beginLevelIntro(2));
       this.ui.beginLevel.addEventListener("click", () => {
         this.initializeAudio();
         this.transitionToLevel(this.pendingLevelIndex, this.pendingLevelResetLives);
@@ -489,16 +537,23 @@
       if (this.currentLevel().extraPlatforms) {
         const stageStart = keepSideShelves ? sideClearance : 12;
         const availableWidth = this.width - stageStart * 2;
-        const stageWidth = Math.min(280, Math.max(minStageWidth, Math.min(this.width * .2, availableWidth / 3)));
-        const stageGap = (availableWidth - stageWidth * 3) / 2;
-        const stageY = [.6, .48, .41];
-        for (let stage = 0; stage < 3; stage += 1) {
+        const platformCount = this.currentLevel().platformCount || 3;
+        const stageWidth = Math.min(280, Math.max(minStageWidth, Math.min(this.width * .2, availableWidth / platformCount)));
+        const stageGap = (availableWidth - stageWidth * platformCount) / Math.max(1, platformCount - 1);
+        const stageY = platformCount === 4 ? [.60, .50, .43, .38] : [.60, .48, .41];
+        for (let stage = 0; stage < platformCount; stage += 1) {
+          const baseX = stageStart + stage * (stageWidth + stageGap);
+          const moving = (this.currentLevel().movingPlatforms || []).includes(stage);
           platforms.push({
-            x: stageStart + stage * (stageWidth + stageGap),
+            x: baseX,
+            baseX,
             y: Math.max(150, this.height * stageY[stage]),
             width: stageWidth,
             height: 15,
-            side: "center"
+            side: "center",
+            moving,
+            moveRange: moving ? Math.min(42, Math.max(18, stageGap * .28)) : 0,
+            phase: stage * 1.7
           });
         }
       }
@@ -608,7 +663,8 @@
     updateLevelSelect() {
       const levels = [
         { button: this.ui.levelOneButton, state: this.ui.levelOneState },
-        { button: this.ui.levelTwoButton, state: this.ui.levelTwoState }
+        { button: this.ui.levelTwoButton, state: this.ui.levelTwoState },
+        { button: this.ui.levelThreeButton, state: this.ui.levelThreeState }
       ];
       levels.forEach(({ button, state }, index) => {
         const unlocked = index <= this.highestUnlockedLevel;
@@ -624,8 +680,17 @@
       this.ui.introTitle.textContent = level.name.replace(/^THE /, "").toLowerCase()
         .replace(/\b\w/g, (letter) => letter.toUpperCase());
       if (level.hasReserveNode) {
-        this.ui.introCopy.textContent = "The bronze tempering demands a coordinated relay: divide the source into a reserve, then feed the receiver without losing the keeper to the kiln's spreading fissures.";
-        this.ui.introObjectives.innerHTML = `
+        this.ui.introCopy.textContent = this.pendingLevelIndex === 2
+          ? "The hidden aqueduct combines timed platforms, concealed kiln mechanisms, a four-bay polarity route, and a three-node water relay."
+          : "The bronze tempering demands a coordinated relay: divide the source into a reserve, then feed the receiver without losing the keeper to the kiln's spreading fissures.";
+        this.ui.introObjectives.innerHTML = this.pendingLevelIndex === 2
+          ? `
+          <div><b>WATER RELAY</b><span>Source ${level.sourceTargetWater}% · Reserve ${level.reserveTargetWater}% · Receiver ${level.targetWater}%</span></div>
+          <div><b>POLARITY BRIDGES</b><span>Join #1↔#2, #3↔#4, #5↔#6, and #7↔#8 across four timed bays.</span></div>
+          <div><b>HIDDEN MECHANISM</b><span>Find the concealed left-hand glyph and press <b>C</b> to lock the moving platforms.</span></div>
+          <div><b>THERMAL CRACKS</b><span>Reserve cooling and the hidden aqueduct both reduce fissure heat.</span></div>
+          <div><b>EXIT</b><span>Reach the center gate during its ${level.gateWindow}-second window. Time or lives reaching zero ends the attempt.</span></div>`
+          : `
           <div><b>WATER RELAY</b><span>Source ${level.sourceTargetWater}% · Reserve ${level.reserveTargetWater}% · Receiver ${level.targetWater}%</span></div>
           <div><b>POLARITY BRIDGES</b><span>Join #1↔#2, #3↔#4, and #5↔#6 in Bays 1–3.</span></div>
           <div><b>THERMAL CRACKS</b><span>Read warnings, move out of danger, and restore scorched links.</span></div>
@@ -689,6 +754,18 @@
       this.elapsed = 0;
       this.items = [];
       this.thermalCracks = [];
+      this.hiddenMechanisms = [];
+      this.hiddenMechanismActive = false;
+      if (level.hiddenMechanism) {
+        this.hiddenMechanisms = [{
+          id: 1,
+          x: this.environment.left + 34,
+          y: this.environment.groundY - 30,
+          radius: 64,
+          active: false,
+          revealed: false
+        }];
+      }
       this.blocks = [];
       this.magnetLinks = [];
       this.blockConnections = [];
@@ -831,7 +908,7 @@
       this.ui.endPrimary.hidden = !completed || finalLevel;
       this.ui.endRestart.hidden = false;
       this.ui.endMenu.hidden = false;
-      this.ui.endRestart.textContent = `Retry ${this.levelIndex === 0 ? "Level 1" : "Level 2"}`;
+      this.ui.endRestart.textContent = `Retry Level ${this.levelIndex + 1}`;
       this.ui.endMenu.textContent = "Main Menu";
       if (completed) {
         this.ui.endEyebrow.textContent = level.challengeStage ? "FINAL TEMPER · VICTORY" : "FIRST FIRING · VICTORY";
@@ -959,7 +1036,9 @@
         } else if (this.gateWindowExpired) {
           this.ui.guideCopy.innerHTML = "The gate sealed. Shift and rebalance the three nodes, reconnect all three numbered bays, then activate the gate again.";
         } else if (!pairsDone) {
-          this.ui.guideCopy.innerHTML = "Build <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. Move near a block before dragging or selecting it; move <b>MOVE</b>-marked blocks clear, then restore their bay links. Keep Reserve near <b>35%</b> to cool cracks. Optional: hold it in the target band with both valves closed for 5 seconds to earn +3 gate seconds.";
+          this.ui.guideCopy.innerHTML = this.levelIndex === 2
+            ? "Build <b>#1↔#2 → #3↔#4 → #5↔#6 → #7↔#8</b> across four bays. Find the concealed left-hand glyph and press <b>C</b> to lock timed platforms. Keep Reserve near <b>35%</b> to cool cracks."
+            : "Build <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. Move near a block before dragging or selecting it; move <b>MOVE</b>-marked blocks clear, then restore their bay links. Keep Reserve near <b>35%</b> to cool cracks. Optional: hold it in the target band with both valves closed for 5 seconds to earn +3 gate seconds.";
         } else if (!waterDone) {
           this.ui.guideCopy.innerHTML = "Relay water Source → Reserve → Receiver to <b>25% / 35% / 40%</b>. Use <kbd>E</kbd>/<kbd>R</kbd> or click a valve to transfer; hold <kbd>Q</kbd>/<kbd>T</kbd> or right-click to return water. Close both valves. Optional: stabilize Reserve in its 35% target band for 5 seconds to earn +3 gate seconds.";
         } else {
@@ -1104,6 +1183,7 @@
 
       this.elapsed += dt;
       this.timeLeft -= dt;
+      this.updateMovingPlatforms(dt);
       this.updateBlocks(dt);
       this.updatePlayer(dt);
       this.player.invulnerable = Math.max(0, this.player.invulnerable - dt);
@@ -1160,6 +1240,58 @@
       } else if (Math.floor(this.timeLeft) !== Math.floor(this.timeLeft + dt)) {
         this.updateHud();
       }
+    }
+
+    updateMovingPlatforms(dt) {
+      for (const platform of this.environment.platforms) {
+        if (!platform.moving) continue;
+        const previousX = platform.x;
+        if (!this.hiddenMechanismActive) {
+          platform.x = platform.baseX + Math.sin(this.elapsed * .72 + platform.phase) * platform.moveRange;
+        } else {
+          platform.x = platform.baseX;
+        }
+        const dx = platform.x - previousX;
+        if (dx === 0) continue;
+        const playerOnPlatform = this.player.grounded &&
+          this.player.y + this.player.height >= platform.y - 2 &&
+          this.player.y + this.player.height <= platform.y + 8 &&
+          this.player.x + this.player.width > platform.x &&
+          this.player.x < platform.x + platform.width;
+        if (playerOnPlatform) this.player.x = this.clamp(this.player.x + dx, this.environment.left, this.environment.right - this.player.width);
+        for (const block of this.blocks) {
+          const blockOnPlatform = block.y + block.height >= platform.y - 2 &&
+            block.y + block.height <= platform.y + 8 &&
+            block.x + block.width > previousX &&
+            block.x < previousX + platform.width;
+          if (blockOnPlatform) block.x = this.clamp(block.x + dx, this.environment.left, this.environment.right - block.width);
+        }
+      }
+
+      for (const mechanism of this.hiddenMechanisms) {
+        const dx = this.player.x + this.player.width / 2 - mechanism.x;
+        const dy = this.player.y + this.player.height / 2 - mechanism.y;
+        mechanism.revealed = Math.hypot(dx, dy) <= mechanism.radius;
+      }
+    }
+
+    toggleHiddenMechanism() {
+      const mechanism = this.hiddenMechanisms.find((item) => item.revealed);
+      if (!mechanism) {
+        this.valveNotice = "NO CONCEALED MECHANISM WITHIN REACH";
+        this.valveNoticeTime = 1.2;
+        return;
+      }
+      mechanism.active = !mechanism.active;
+      this.hiddenMechanismActive = mechanism.active;
+      this.valveNotice = mechanism.active
+        ? "HIDDEN AQUEDUCT DISCOVERED · MOVING PLATFORMS LOCKED"
+        : "HIDDEN AQUEDUCT SEAL RELEASED · PLATFORMS RESUME";
+      this.noticeTone = mechanism.active ? "valid" : "";
+      this.valveNoticeTime = 2.2;
+      this.burst(mechanism.x, mechanism.y, mechanism.active ? "#91d0a6" : "#cf9c69", 12);
+      this.playGateTone(mechanism.active ? "connect" : "valve");
+      this.updateHud();
     }
 
     isNearSiphonValve() {
@@ -1672,7 +1804,13 @@
         const warningCrack = this.thermalCracks
           .filter((crack) => crack.state === "warning")
           .sort((a, b) => a.timer - b.timer)[0];
-        if (warningCrack) {
+        const hidden = this.hiddenMechanisms.find((mechanism) => mechanism.revealed);
+        if (hidden) {
+          this.ui.status.textContent = hidden.active
+            ? "HIDDEN AQUEDUCT ACTIVE · PRESS C TO RELEASE THE SEAL"
+            : "CONCEALED GLYPH FOUND · PRESS C TO LOCK MOVING PLATFORMS";
+          tone = "valid";
+        } else if (warningCrack) {
           const pattern = THERMAL_CRACK_PATTERNS[warningCrack.patternIndex];
           this.ui.status.textContent = `⚠ ${pattern.name} CRACK IN ${Math.max(0, warningCrack.timer).toFixed(1)}s · MOVE EXPOSED BLOCKS`;
           tone = "error";
@@ -1840,7 +1978,9 @@
           POLARITY.NEGATIVE,
           POLARITY.POSITIVE,
           POLARITY.POSITIVE,
-          POLARITY.NEGATIVE
+          POLARITY.NEGATIVE,
+          POLARITY.NEGATIVE,
+          POLARITY.POSITIVE
         ];
         for (const requirement of this.currentLevel().requiredBlockConnections) {
           const platform = this.getBridgeBay(requirement.bayIndex);
@@ -2642,6 +2782,7 @@
       this.drawKilnFloor(h);
       this.drawFurnace(time);
       this.drawPlatformPottery(time);
+      this.drawHiddenMechanisms(time);
       this.drawSiphonMechanism(time);
 
       const vignette = ctx.createRadialGradient(w / 2, h * .48, Math.min(w, h) * .17, w / 2, h * .48, Math.max(w, h) * .76);
@@ -3794,8 +3935,11 @@
 
     getThermalCoolingFactor() {
       const level = this.currentLevel();
-      if (!level.hasReserveNode || level.reserveTargetWater <= 0) return 0;
-      return this.clamp(this.reserveWater / level.reserveTargetWater, 0, 1);
+      if (!level.hasReserveNode || level.reserveTargetWater <= 0) {
+        return this.hiddenMechanismActive ? .25 : 0;
+      }
+      const reserveCooling = this.clamp(this.reserveWater / level.reserveTargetWater, 0, 1);
+      return this.clamp(reserveCooling + (this.hiddenMechanismActive ? .25 : 0), 0, 1);
     }
 
     getThermalCrackSpread(crack) {
@@ -3949,6 +4093,39 @@
         if (wasScorched && block.scorchTime === 0) puzzleChanged = true;
       }
       if (puzzleChanged) this.evaluatePolarityConnections(false);
+    }
+
+    drawHiddenMechanisms(time) {
+      if (this.hiddenMechanisms.length === 0) return;
+      const ctx = this.ctx;
+      for (const mechanism of this.hiddenMechanisms) {
+        const visible = mechanism.revealed || mechanism.active;
+        ctx.save();
+        ctx.translate(mechanism.x, mechanism.y);
+        ctx.globalAlpha = visible ? 1 : .16;
+        ctx.fillStyle = mechanism.active ? "#91d0a6" : "#806149";
+        ctx.beginPath();
+        ctx.moveTo(-13, 14);
+        ctx.lineTo(-9, -8);
+        ctx.quadraticCurveTo(0, -18, 9, -8);
+        ctx.lineTo(13, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = mechanism.active ? "#c9f1ce" : "rgba(224, 188, 132, .7)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = mechanism.active ? "#d4f2d2" : "#d8b07a";
+        ctx.beginPath();
+        ctx.arc(0, 1 + (mechanism.active ? 4 : -2), 4, 0, TAU);
+        ctx.fill();
+        if (visible) {
+          ctx.textAlign = "center";
+          ctx.font = "7px 'DM Mono', monospace";
+          ctx.fillStyle = mechanism.active ? "#b9ecc8" : "#f0d7b1";
+          ctx.fillText(mechanism.active ? "AQUEDUCT LOCKED" : "HIDDEN GLYPH · C", 0, -21);
+        }
+        ctx.restore();
+      }
     }
 
     drawThermalCracks(time) {
