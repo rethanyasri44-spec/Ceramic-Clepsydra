@@ -166,8 +166,17 @@
         waterTargetMarker: document.getElementById("water-target-marker"),
         waterStatus: document.getElementById("water-status"),
         time: document.getElementById("time-count"),
+        timeStat: document.getElementById("time-count").closest(".stat"),
+        timeFill: document.getElementById("time-fill"),
         gateWindowStat: document.getElementById("gate-window-stat"),
         gateWindow: document.getElementById("gate-window-count"),
+        hudObjective: document.getElementById("hud-objective"),
+        hudPolarity: document.getElementById("hud-polarity"),
+        hudPolaritySignal: document.getElementById("hud-polarity").parentElement,
+        hudGate: document.getElementById("hud-gate"),
+        hudGateSignal: document.getElementById("hud-gate").parentElement,
+        hudThermal: document.getElementById("hud-thermal"),
+        hudThermalSignal: document.getElementById("hud-thermal-signal"),
         lives: document.getElementById("lives-count"),
         endEyebrow: document.getElementById("end-eyebrow"),
         endTitle: document.getElementById("end-title"),
@@ -177,6 +186,12 @@
         endRestart: document.getElementById("end-restart-button"),
         endMenu: document.getElementById("end-menu-button"),
         pauseButton: document.getElementById("pause-button"),
+        soundToggle: document.getElementById("sound-toggle"),
+        soundMuted: document.getElementById("sound-muted"),
+        soundVolume: document.getElementById("sound-volume"),
+        soundVolumeValue: document.getElementById("sound-volume-value"),
+        ambienceVolume: document.getElementById("ambience-volume"),
+        ambienceVolumeValue: document.getElementById("ambience-volume-value"),
         reducedMotion: document.getElementById("reduced-motion"),
         levelGuide: document.getElementById("level-guide"),
         objectiveEyebrow: document.getElementById("objective-eyebrow"),
@@ -240,12 +255,22 @@
       this.gateWindowExpired = false;
       this.gateDisplayedTenths = -1;
       this.gateLastCountdownSecond = 0;
+      this.hudSignalClock = 0;
+      this.lastHudSignals = "";
       this.optionalChallengeProgress = 0;
       this.optionalChallengeComplete = false;
       this.optionalGateBonus = 0;
       this.mouseDrainValve = null;
       this.mouseDrainPointerId = null;
       this.audioContext = null;
+      this.audioMaster = null;
+      this.audioEffects = null;
+      this.audioAmbience = null;
+      this.soundMuted = false;
+      this.soundEffectsVolume = Number(this.ui.soundVolume.value);
+      this.ambienceVolume = Number(this.ui.ambienceVolume.value);
+      this.waterDripClock = 0;
+      this.soundSequence = 0;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.noticeTone = "";
@@ -258,6 +283,8 @@
       this.environment = { left: 12, right: 12, groundY: 0, platforms: [] };
       this.reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.ui.reducedMotion.checked = this.reduceMotion;
+      this.ui.soundMuted.checked = this.soundMuted;
+      this.updateSoundControl();
       this.stateManager = new GameStateManager(() => this.renderState());
 
       this.bindEvents();
@@ -341,6 +368,21 @@
       this.ui.reducedMotion.addEventListener("change", () => {
         this.reduceMotion = this.ui.reducedMotion.checked;
       });
+      this.ui.soundMuted.addEventListener("change", () => {
+        this.soundMuted = this.ui.soundMuted.checked;
+        this.updateAudioMix();
+        this.updateSoundControl();
+      });
+      this.ui.soundVolume.addEventListener("input", () => {
+        this.soundEffectsVolume = Number(this.ui.soundVolume.value);
+        this.ui.soundVolumeValue.value = `${Math.round(this.soundEffectsVolume * 100)}%`;
+        this.updateAudioMix();
+      });
+      this.ui.ambienceVolume.addEventListener("input", () => {
+        this.ambienceVolume = Number(this.ui.ambienceVolume.value);
+        this.ui.ambienceVolumeValue.value = `${Math.round(this.ambienceVolume * 100)}%`;
+        this.updateAudioMix();
+      });
       document.getElementById("resume-button").addEventListener("click", () => this.stateManager.transition(GAME_STATE.PLAYING));
       document.getElementById("restart-button").addEventListener("click", () => this.restartLevel());
       document.getElementById("pause-menu-button").addEventListener("click", () => this.returnToMenu());
@@ -348,6 +390,12 @@
       this.ui.endRestart.addEventListener("click", () => this.restartLevel());
       this.ui.endMenu.addEventListener("click", () => this.returnToMenu());
       this.ui.pauseButton.addEventListener("click", () => this.togglePause());
+      this.ui.soundToggle.addEventListener("click", () => {
+        this.soundMuted = !this.soundMuted;
+        this.ui.soundMuted.checked = this.soundMuted;
+        this.updateAudioMix();
+        this.updateSoundControl();
+      });
     }
 
     resize() {
@@ -520,6 +568,9 @@
       this.gateWindowExpired = false;
       this.gateDisplayedTenths = -1;
       this.gateLastCountdownSecond = 0;
+      this.hudSignalClock = 0;
+      this.lastHudSignals = "";
+      this.waterDripClock = 0;
       this.optionalChallengeProgress = 0;
       this.optionalChallengeComplete = false;
       this.optionalGateBonus = 0;
@@ -706,6 +757,10 @@
       this.ui.waterMeter.setAttribute("aria-valuenow", String(Math.round(waterPercent)));
       this.ui.waterMeter.setAttribute("aria-valuetext", `${Math.floor(this.water)} percent, ${receiverStatus}`);
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
+      const levelDuration = level.duration;
+      this.ui.timeStat.dataset.state = this.timeLeft <= 15 ? "urgent" : "active";
+      this.ui.time.setAttribute("aria-label", `${Math.max(0, Math.ceil(this.timeLeft))} seconds remaining`);
+      this.ui.timeFill.style.transform = `scaleX(${this.clamp(this.timeLeft / levelDuration, 0, 1)})`;
       this.ui.gateWindow.textContent = this.gateWindowTimeLeft.toFixed(1);
       this.ui.gateWindowStat.dataset.state = this.gateWindowTimeLeft <= 3 ? "urgent" : "active";
       this.ui.gateWindowStat.hidden = !this.gateOpen;
@@ -714,6 +769,7 @@
       this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
       this.ui.lives.setAttribute("aria-label", `${this.lives} keeper lives`);
       this.updateObjectiveAndGuide();
+      this.updateHudSignals();
     }
 
     updateObjectiveAndGuide() {
@@ -806,6 +862,72 @@
       }
     }
 
+    updateHudSignals() {
+      const level = this.currentLevel();
+      let objective;
+      if (this.gateOpen) {
+        objective = "Reach the center gate before it seals";
+      } else if (this.gateUnlocking || this.gateClosing) {
+        objective = this.gateUnlocking ? "Exit gate opening · move to the center" : "Gate closing · reset the puzzle";
+      } else if (!this.isPolarityMatched()) {
+        objective = `Build the bridge route (${this.pairedCount}/${level.requiredPairs} connected)`;
+      } else if (!this.isWaterBalanced() || this.valveOpen || this.valve2Open) {
+        objective = level.hasReserveNode
+          ? `Balance Source ${level.sourceTargetWater}% · Reserve ${level.reserveTargetWater}% · Receiver ${level.targetWater}%`
+          : `Balance Source ${level.sourceTargetWater}% · Receiver ${level.targetWater}%`;
+      } else {
+        objective = this.gateWindowExpired
+          ? "Shift water, rebalance, then reopen the gate"
+          : "Keep water and bridge stable";
+      }
+
+      const polarity = `${this.pairedCount} / ${level.requiredPairs} CONNECTED`;
+      this.ui.hudPolaritySignal.dataset.state = this.isPolarityMatched() ? "done" : "active";
+
+      let gate;
+      let gateState = "active";
+      if (this.gateOpen) {
+        gate = `OPEN · ${this.gateWindowTimeLeft.toFixed(1)}s`;
+        if (this.gateWindowTimeLeft <= 3) gateState = "urgent";
+      } else if (this.gateUnlocking) {
+        gate = "OPENING";
+      } else if (this.gateClosing) {
+        gate = "CLOSING";
+      } else if (this.gateWindowExpired) {
+        gate = "SEALED · REBALANCE";
+        gateState = "urgent";
+      } else if (this.isPuzzleReady()) {
+        gate = "READY";
+        gateState = "done";
+      } else {
+        gate = "LOCKED";
+      }
+      this.ui.hudGateSignal.dataset.state = gateState;
+
+      const warning = this.thermalCracks
+        .filter((crack) => crack.state === "warning")
+        .sort((a, b) => a.timer - b.timer)[0];
+      const active = this.thermalCracks.find((crack) => crack.state === "active");
+      let thermal = "ALL CLEAR";
+      let thermalState = "quiet";
+      if (warning) {
+        thermal = `${THERMAL_CRACK_PATTERNS[warning.patternIndex].name} IN ${Math.max(0, warning.timer).toFixed(1)}s`;
+        thermalState = warning.timer <= .8 ? "urgent" : "warning";
+      } else if (active) {
+        thermal = `${THERMAL_CRACK_PATTERNS[active.patternIndex].name} ACTIVE · MOVE`;
+        thermalState = "urgent";
+      }
+      this.ui.hudThermalSignal.dataset.state = thermalState;
+
+      const stateKey = `${objective}|${polarity}|${gate}|${thermal}`;
+      if (stateKey === this.lastHudSignals) return;
+      this.lastHudSignals = stateKey;
+      this.ui.hudObjective.textContent = objective;
+      this.ui.hudPolarity.textContent = polarity;
+      this.ui.hudGate.textContent = gate;
+      this.ui.hudThermal.textContent = thermal;
+    }
+
     frame(timestamp) {
       const dt = this.lastFrame ? Math.min((timestamp - this.lastFrame) / 1000, .04) : 0;
       this.lastFrame = timestamp;
@@ -827,6 +949,11 @@
       }
 
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
+      this.hudSignalClock -= dt;
+      if (this.hudSignalClock <= 0) {
+        this.hudSignalClock = .1;
+        this.updateHudSignals();
+      }
 
       this.particles = this.particles.filter((particle) => {
         particle.x += particle.vx * dt;
@@ -1137,7 +1264,16 @@
         }
       }
 
-      if (changed) this.updateHud();
+      if (changed) {
+        this.updateHud();
+        this.waterDripClock += dt;
+        if (this.waterDripClock >= .42) {
+          this.waterDripClock %= .42;
+          this.playGateTone("drip");
+        }
+      } else {
+        this.waterDripClock = 0;
+      }
       this.updateOptionalChallenge(dt);
       if (this.gateWindowExpired && !this.isWaterBalanced()) this.gateWindowExpired = false;
       if (this.gateOpen && (!this.isWaterBalanced() || !this.isPolarityMatched())) {
@@ -1265,34 +1401,99 @@
       if (!AudioContextClass || this.audioContext) return;
       try {
         this.audioContext = new AudioContextClass();
+        this.audioMaster = this.audioContext.createGain();
+        this.audioEffects = this.audioContext.createGain();
+        this.audioAmbience = this.audioContext.createGain();
+        this.audioEffects.connect(this.audioMaster);
+        this.audioAmbience.connect(this.audioMaster);
+        this.audioMaster.connect(this.audioContext.destination);
+        this.createFurnaceAmbience();
+        this.updateAudioMix();
         if (this.audioContext.state === "suspended") {
           this.audioContext.resume().catch((error) => console.warn("Gate audio could not be started.", error));
         }
       } catch (error) {
-        console.warn("Gate audio is unavailable in this browser.", error);
+        this.audioContext = null;
+        this.audioMaster = null;
+        this.audioEffects = null;
+        this.audioAmbience = null;
+        console.warn("Game audio is unavailable in this browser.", error);
       }
     }
 
+    createFurnaceAmbience() {
+      if (!this.audioContext || !this.audioAmbience) return;
+      const sampleCount = this.audioContext.sampleRate * 2;
+      const buffer = this.audioContext.createBuffer(1, sampleCount, this.audioContext.sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i += 1) channel[i] = Math.random() * 2 - 1;
+      const noise = this.audioContext.createBufferSource();
+      const filter = this.audioContext.createBiquadFilter();
+      const noiseGain = this.audioContext.createGain();
+      noise.buffer = buffer;
+      noise.loop = true;
+      filter.type = "lowpass";
+      filter.frequency.value = 230;
+      noiseGain.gain.value = .55;
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(this.audioAmbience);
+      noise.start();
+
+      const rumble = this.audioContext.createOscillator();
+      const rumbleGain = this.audioContext.createGain();
+      rumble.type = "sine";
+      rumble.frequency.value = 48;
+      rumbleGain.gain.value = .12;
+      rumble.connect(rumbleGain);
+      rumbleGain.connect(this.audioAmbience);
+      rumble.start();
+    }
+
+    updateAudioMix() {
+      if (!this.audioContext || !this.audioMaster || !this.audioEffects || !this.audioAmbience) return;
+      const now = this.audioContext.currentTime;
+      this.audioMaster.gain.setTargetAtTime(this.soundMuted ? 0 : 1, now, .025);
+      this.audioEffects.gain.setTargetAtTime(this.soundEffectsVolume, now, .025);
+      this.audioAmbience.gain.setTargetAtTime(this.ambienceVolume, now, .08);
+    }
+
+    updateSoundControl() {
+      this.ui.soundToggle.setAttribute("aria-pressed", String(this.soundMuted));
+      this.ui.soundToggle.setAttribute("aria-label", this.soundMuted ? "Unmute sound" : "Mute sound");
+      this.ui.soundToggle.textContent = this.soundMuted ? "×" : "♫";
+      this.ui.soundVolumeValue.value = `${Math.round(this.soundEffectsVolume * 100)}%`;
+      this.ui.ambienceVolumeValue.value = `${Math.round(this.ambienceVolume * 100)}%`;
+    }
+
     playGateTone(kind) {
-      if (!this.audioContext) return;
+      if (!this.audioContext || !this.audioEffects || this.soundMuted) return;
       const notes = kind === "open" ? [523.25, 659.25, 783.99]
         : kind === "tick" ? [587.33]
           : kind === "valve" ? [440, 523.25]
-          : [392, 261.63];
+            : kind === "connect" ? [659.25, 783.99, 987.77]
+              : kind === "drip" ? [880 - (this.soundSequence++ % 4) * 55]
+                : kind === "warning" ? [740, 740]
+                  : kind === "crack" ? [116, 92]
+                    : [392, 261.63];
       const now = this.audioContext.currentTime;
       notes.forEach((frequency, index) => {
         const oscillator = this.audioContext.createOscillator();
         const gain = this.audioContext.createGain();
-        const start = now + index * .11;
-        oscillator.type = "sine";
+        const start = now + index * (kind === "warning" ? .09 : .11);
+        oscillator.type = kind === "crack" ? "triangle" : "sine";
         oscillator.frequency.setValueAtTime(frequency, start);
+        if (kind === "drip") oscillator.frequency.exponentialRampToValueAtTime(Math.max(120, frequency * .56), start + .11);
+        if (kind === "crack") oscillator.frequency.exponentialRampToValueAtTime(Math.max(45, frequency * .62), start + .22);
         gain.gain.setValueAtTime(.0001, start);
-        gain.gain.exponentialRampToValueAtTime(kind === "tick" || kind === "valve" ? .025 : .045, start + .025);
-        gain.gain.exponentialRampToValueAtTime(.0001, start + .16);
+        const peak = kind === "tick" || kind === "valve" || kind === "warning" || kind === "drip" ? .025 : .045;
+        const duration = kind === "crack" ? .28 : kind === "drip" ? .14 : .18;
+        gain.gain.exponentialRampToValueAtTime(peak, start + .018);
+        gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
         oscillator.connect(gain);
-        gain.connect(this.audioContext.destination);
+        gain.connect(this.audioEffects);
         oscillator.start(start);
-        oscillator.stop(start + .17);
+        oscillator.stop(start + duration + .01);
       });
     }
 
@@ -2119,6 +2320,7 @@
             ? `BAY ${this.currentLevel().requiredBlockConnections.indexOf(requirement) + 1} · `
             : "";
           if (newest) this.burst(newest.seamX, newest.seamY, "#91d0a6", 12);
+          this.playGateTone("connect");
           this.valveNotice = `${bay}#${newest.aId} ↔ #${newest.bId} CONNECTED · PATH ${this.pairedCount}/${required}`;
           this.noticeTone = "valid";
           this.valveNoticeTime = 2.0;
@@ -3527,7 +3729,7 @@
             crack.state = "warning";
             crack.warningDuration = CRACK_WARNING_DURATION - difficulty * .8;
             crack.timer = crack.warningDuration;
-            this.playGateTone("tick");
+            this.playGateTone("warning");
             const centerX = this.environment.left + (this.environment.right - this.environment.left) *
               THERMAL_CRACK_LANES[crack.laneIndex];
             this.burst(centerX, groundY - 4, "#f2a25a", 6);
@@ -3536,7 +3738,7 @@
             crack.activeDuration = CRACK_ACTIVE_DURATION + difficulty * .8;
             crack.timer = crack.activeDuration;
             crack.hitPlayer = false;
-            this.playGateTone("close");
+            this.playGateTone("crack");
             this.burst(this.environment.left + (this.environment.right - this.environment.left) *
               THERMAL_CRACK_LANES[crack.laneIndex], groundY - 6, "#ff7847", 12);
           } else {

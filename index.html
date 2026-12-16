@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#110d0b">
   <meta name="description"
-    content="Balance two connected vessels through an ancient siphon while keeping the kiln's embers at bay.">
+    content="Balance ancient water vessels, build polarity bridges, time the ceramic gate, and survive the kiln's thermal cracks.">
   <title>Ceramic Clepsydra</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -14,7 +14,7 @@
 <body>
   <main class="game-shell">
     <canvas id="game-canvas"
-      aria-label="Ceramic Clepsydra game. Balance two connected water vessels with the fill and return controls, and avoid falling embers."></canvas>
+      aria-label="Ceramic Clepsydra game. Balance water vessels, connect opposite-polarity ceramic blocks, time the exit gate, and avoid embers and thermal cracks."></canvas>
 
     <header class="hud" id="hud" aria-live="polite" hidden>
       <div class="hud-brand">
@@ -60,6 +60,7 @@
         <div class="stat">
           <span class="stat-label">REMAINING</span>
           <span class="stat-value" id="time-count">75</span>
+          <span class="timer-track" aria-hidden="true"><span id="time-fill"></span></span>
         </div>
         <div class="stat gate-window-stat" id="gate-window-stat" data-state="active" hidden>
           <span class="stat-label">GATE WINDOW</span>
@@ -70,6 +71,25 @@
           <span class="stat-value lives" id="lives-count" aria-label="3 keeper lives">◆ ◆ ◆</span>
         </div>
       </div>
+      <div class="hud-signals" aria-live="polite">
+        <div class="hud-signal">
+          <span class="stat-label">CURRENT OBJECTIVE</span>
+          <span class="hud-signal-value" id="hud-objective">Build the polarity bridge</span>
+        </div>
+        <div class="hud-signal">
+          <span class="stat-label">POLARITY</span>
+          <span class="hud-signal-value" id="hud-polarity">0 / 1 CONNECTED</span>
+        </div>
+        <div class="hud-signal">
+          <span class="stat-label">GATE</span>
+          <span class="hud-signal-value" id="hud-gate">LOCKED</span>
+        </div>
+        <div class="hud-signal hud-thermal" id="hud-thermal-signal" data-state="quiet">
+          <span class="stat-label">THERMAL CRACKS</span>
+          <span class="hud-signal-value" id="hud-thermal">ALL CLEAR</span>
+        </div>
+      </div>
+      <button class="sound-toggle" id="sound-toggle" type="button" aria-label="Mute sound" aria-pressed="false">♫</button>
       <button class="pause-button" id="pause-button" type="button" aria-label="Pause game">Ⅱ</button>
     </header>
 
@@ -154,6 +174,11 @@
               coordinate the valves. Click a valve to toggle it; right-click and hold to return water. If the gate
               seals, shift the water out of target and rebalance to open it again.</p>
           </div>
+          <div><span class="instruction-mark water-mark" aria-hidden="true">♫</span>
+            <p><b>Listen to the kiln</b><br>Water flow, valve turns, stable ceramic bridges, gate movement, and thermal
+              warnings each have distinct sounds. Use the speaker button during play or adjust mute and volume in
+              Settings.</p>
+          </div>
           <div><span class="instruction-mark ember-mark" aria-hidden="true">✦</span>
             <p><b>Keep clear of embers</b><br>Each cinder that reaches the keeper costs a life.</p>
           </div>
@@ -186,10 +211,24 @@
       <div class="screen-card compact-card menu-panel">
         <span class="eyebrow">MAKE THE KILN YOURS</span>
         <h2>Settings</h2>
-        <p class="intro-copy">Adjust the atmosphere to suit your eyes.</p>
+        <p class="intro-copy">Shape the kiln's sound and motion to suit your senses.</p>
         <label class="setting-row" for="reduced-motion">
-          <span><b>Reduce motion</b><small>Set drifting embers and furnace glow to still.</small></span>
+          <span><b>Reduce motion</b><small>Reduce movement in embers, hazards, and furnace glow.</small></span>
           <input id="reduced-motion" type="checkbox">
+        </label>
+        <label class="setting-row" for="sound-muted">
+          <span><b>Mute all sound</b><small>Toggle water, valve, gate, warning, and furnace audio.</small></span>
+          <input id="sound-muted" type="checkbox">
+        </label>
+        <label class="setting-row setting-range" for="sound-volume">
+          <span><b>Sound effects</b><small>Adjust water, mechanism, and warning volume.</small></span>
+          <input id="sound-volume" type="range" min="0" max="1" step="0.05" value="0.7">
+          <output id="sound-volume-value" for="sound-volume">70%</output>
+        </label>
+        <label class="setting-row setting-range" for="ambience-volume">
+          <span><b>Furnace ambience</b><small>Adjust the low kiln-fire background sound.</small></span>
+          <input id="ambience-volume" type="range" min="0" max="1" step="0.05" value="0.2">
+          <output id="ambience-volume-value" for="ambience-volume">20%</output>
         </label>
         <button class="primary-button" id="settings-back-button" type="button">Back to the kiln <span
             aria-hidden="true">↗</span></button>
