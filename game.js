@@ -78,11 +78,14 @@
       balanceTolerance: 2,
       flowRate: 4.5,
       duration: 110,
-      spawnBase: .72,
-      spawnMinimum: .37,
-      spawnJitter: .2,
-      hazardChance: .3,
-      emberSpeed: 225,
+      spawnBase: .95,
+      spawnMinimum: .58,
+      spawnJitter: .18,
+      hazardChance: .1,
+      emberSpeed: 190,
+      startingLives: 5,
+      hitInvulnerability: 2.4,
+      spawnProtection: 3,
       extraPlatforms: true,
       thermalCracks: true,
       showBeginnerGuide: false,
@@ -475,7 +478,7 @@
       const minStageWidth = blockSize * 2 + 22;
       const sideClearance = shelfWidth + 12;
       const keepSideShelves = !this.currentLevel().extraPlatforms ||
-        this.width - sideClearance * 2 >= minStageWidth * 3;
+        this.width - sideClearance * 2 >= minStageWidth * 3 + this.player.width * 2;
       const platforms = keepSideShelves ? [upperY, lowerY].flatMap((y, index) => {
         const width = shelfWidth * (index === 0 ? .78 : 1);
         return [
@@ -488,7 +491,7 @@
         const availableWidth = this.width - stageStart * 2;
         const stageWidth = Math.min(280, Math.max(minStageWidth, Math.min(this.width * .2, availableWidth / 3)));
         const stageGap = (availableWidth - stageWidth * 3) / 2;
-        const stageY = [.55, .48, .41];
+        const stageY = [.6, .48, .41];
         for (let stage = 0; stage < 3; stage += 1) {
           platforms.push({
             x: stageStart + stage * (stageWidth + stageGap),
@@ -523,6 +526,21 @@
     }
 
     getPlayerSpawnX() {
+      if (this.currentLevel().extraPlatforms) {
+        const firstBay = this.getBridgeBay(0);
+        const secondBay = this.getBridgeBay(1);
+        if (firstBay && secondBay) {
+          const gapStart = firstBay.x + firstBay.width;
+          const gapWidth = secondBay.x - gapStart;
+          if (gapWidth >= this.player.width) {
+            return this.clamp(
+              gapStart + (gapWidth - this.player.width) / 2,
+              this.environment.left,
+              this.environment.right - this.player.width
+            );
+          }
+        }
+      }
       return this.clamp(this.width * .18 - this.player.width / 2, this.environment.left + 12, this.environment.right - this.player.width - 12);
     }
 
@@ -664,7 +682,7 @@
       this.layoutEnvironment();
       this.water = 0;
       this.reserveWater = 0;
-      if (resetLives) this.lives = START_LIVES;
+      if (resetLives) this.lives = this.currentLevel().startingLives || START_LIVES;
       const level = this.currentLevel();
       this.timeLeft = level.duration;
       this.spawnClock = level.spawnBase * .7;
@@ -720,7 +738,7 @@
       this.player.animationTime = 0;
       this.player.jumpBuffer = 0;
       this.player.coyoteTime = .12;
-      this.player.invulnerable = 0;
+      this.player.invulnerable = level.spawnProtection || 0;
       this.flash = 0;
       this.spawnLevelBlocks();
       this.spawnThermalCracks();
@@ -826,7 +844,7 @@
         this.ui.endEyebrow.textContent = level.challengeStage ? "FINAL TEMPER · ATTEMPT ENDED" : "THE FIRING · ATTEMPT ENDED";
         this.ui.endTitle.textContent = this.lives <= 0 ? "The keeper has fallen." : "The measure ran out.";
         const cause = this.lives <= 0
-          ? "The keeper lost all three lives."
+          ? `The keeper lost all ${level.startingLives || START_LIVES} lives.`
           : "The level timer reached zero.";
         const nodes = level.hasReserveNode
           ? `Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, Receiver ${Math.floor(this.water)}%.`
@@ -884,7 +902,9 @@
       this.ui.gateWindowStat.hidden = !this.gateOpen;
       this.gateDisplayedTenths = Math.ceil(this.gateWindowTimeLeft * 10);
       this.ui.levelLabel.textContent = `LEVEL ${this.levelIndex + 1} · ${level.name.replace("THE ", "")}`;
-      this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
+      const maximumLives = level.startingLives || START_LIVES;
+      const remainingLives = this.clamp(this.lives, 0, maximumLives);
+      this.ui.lives.textContent = `${remainingLives > 0 ? "◆ ".repeat(remainingLives).trim() : "—"}${" ◇".repeat(maximumLives - remainingLives)}`;
       this.ui.lives.setAttribute("aria-label", `${this.lives} keeper lives`);
       this.updateObjectiveAndGuide();
       this.updateHudSignals();
@@ -1113,7 +1133,7 @@
           if (this.player.invulnerable <= 0) {
             this.lives -= 1;
             this.flash = 1;
-            this.player.invulnerable = 1.15;
+            this.player.invulnerable = this.currentLevel().hitInvulnerability || 1.15;
             this.player.vx = item.x < this.player.x + this.player.width / 2 ? 220 : -220;
             this.player.vy = -320;
             this.player.grounded = false;
@@ -3763,7 +3783,7 @@
         laneIndex: index * 2,
         patternIndex: index,
         state: "dormant",
-        timer: .8 + index * 1.2,
+        timer: 7 + index * 1.2,
         hitPlayer: false
       }));
     }
@@ -3882,7 +3902,7 @@
             crack.hitPlayer = true;
             this.lives -= 1;
             this.flash = 1;
-            player.invulnerable = 1.15;
+            player.invulnerable = this.currentLevel().hitInvulnerability || 1.15;
             player.vy = -420;
             player.vx = player.x + player.width / 2 <
               this.environment.left + (this.environment.right - this.environment.left) *
