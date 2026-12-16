@@ -83,6 +83,7 @@
       extraPlatforms: true,
       thermalCracks: true,
       showBeginnerGuide: false,
+      challengeStage: true,
       blockMagnetRange: 48,
       requiredPairs: 3,
       requiredBlockConnections: [
@@ -172,6 +173,9 @@
         pauseButton: document.getElementById("pause-button"),
         reducedMotion: document.getElementById("reduced-motion"),
         levelGuide: document.getElementById("level-guide"),
+        objectiveEyebrow: document.getElementById("objective-eyebrow"),
+        guideEyebrow: document.getElementById("guide-eyebrow"),
+        guideControls: document.getElementById("guide-controls"),
         objectivePairs: document.getElementById("objective-pairs"),
         objectivePairsText: document.getElementById("objective-pairs-text"),
         objectiveBalance: document.getElementById("objective-balance"),
@@ -565,7 +569,8 @@
       this.ui.pauseButton.hidden = state !== GAME_STATE.PLAYING;
       this.ui.footer.hidden = inMenu || state === GAME_STATE.PLAYING;
       this.ui.levelGuide.hidden = state !== GAME_STATE.PLAYING;
-      this.ui.guideCard.hidden = !this.currentLevel().showBeginnerGuide;
+      this.ui.guideCard.hidden = !this.currentLevel().showBeginnerGuide && !this.currentLevel().challengeStage;
+      this.ui.guideControls.hidden = this.currentLevel().challengeStage;
       this.ui.status.hidden = state !== GAME_STATE.PLAYING;
       this.ui.gateWindowStat.hidden = !this.gateOpen;
       if (state === GAME_STATE.LEVEL_COMPLETE || state === GAME_STATE.GAME_OVER) this.showResult();
@@ -593,6 +598,16 @@
       const completed = this.stateManager.is(GAME_STATE.LEVEL_COMPLETE);
       const finalLevel = this.levelIndex === LEVELS.length - 1;
       if (completed) {
+        if (level.challengeStage) {
+          this.ui.endEyebrow.textContent = "FINAL TEMPER · CHALLENGE COMPLETE";
+          this.ui.endTitle.textContent = "The bronze holds.";
+          this.ui.endCopy.textContent = "Win condition met: all three water nodes were balanced, the three-pair bridge route was restored, and the keeper reached the exit during its 9-second gate window.";
+          this.ui.endPrimaryLabel.textContent = "Return to the kiln";
+          this.ui.endRestart.hidden = false;
+          this.ui.endRestart.textContent = "Replay this challenge";
+          this.ui.endMenu.hidden = true;
+          return;
+        }
         this.ui.endEyebrow.textContent = `LEVEL ${this.levelIndex + 1} COMPLETE`;
         this.ui.endTitle.textContent = "The keeper passes the gate.";
         this.ui.endCopy.textContent = finalLevel
@@ -603,6 +618,17 @@
         this.ui.endRestart.textContent = "Replay this level";
         this.ui.endMenu.hidden = finalLevel;
       } else {
+        if (level.challengeStage) {
+          this.ui.endEyebrow.textContent = "FINAL TEMPER · CHALLENGE FAILED";
+          this.ui.endTitle.textContent = this.lives <= 0 ? "The keeper has fallen." : "The measure ran out.";
+          this.ui.endCopy.textContent = this.lives <= 0
+            ? `Lose condition met: all keeper lives were lost. Water at failure — Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, Receiver ${Math.floor(this.water)}%.`
+            : `Lose condition met: the challenge clock reached zero before the keeper reached the exit. Water at failure — Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, Receiver ${Math.floor(this.water)}%.`;
+          this.ui.endPrimaryLabel.textContent = "Restart challenge";
+          this.ui.endRestart.hidden = true;
+          this.ui.endMenu.hidden = false;
+          return;
+        }
         this.ui.endEyebrow.textContent = "THE MEASURE RUNS DRY";
         this.ui.endTitle.textContent = "The kiln grows quiet.";
         this.ui.endCopy.textContent = this.lives <= 0
@@ -667,8 +693,11 @@
     updateObjectiveAndGuide() {
       const level = this.currentLevel();
       const pairsDone = this.isPolarityMatched();
-      const waterDone = this.gateUnlocking || this.gateOpen || (!this.valveOpen && !this.drainOpen && this.isWaterBalanced());
+      const valvesClosed = !this.valveOpen && !this.drainOpen && !this.valve2Open && !this.drain2Open;
+      const waterDone = this.gateUnlocking || this.gateOpen || (valvesClosed && this.isWaterBalanced());
       const reachedExit = this.stateManager.is(GAME_STATE.LEVEL_COMPLETE);
+      this.ui.objectiveEyebrow.textContent = level.challengeStage ? "FINAL TEMPER CHALLENGE" : "OBJECTIVE";
+      this.ui.guideEyebrow.textContent = level.challengeStage ? "PLAN THE THREE-NODE RELAY" : "WATER & VALVE MECHANISM";
       const bridgeRoute = level.requiredBlockConnections.map((connection) =>
         `#${connection.a}↔#${connection.b}`
       ).join(" → ");
@@ -692,6 +721,23 @@
             : this.gateWindowExpired
               ? "Gate sealed · change and rebalance the water"
             : "Reach the Ceramic Exit Gate (locked)";
+
+      if (level.challengeStage) {
+        if (this.gateOpen) {
+          this.ui.guideCopy.innerHTML = `Gate window: <b>${this.gateWindowTimeLeft.toFixed(1)}s</b>. Reach the center exit before it seals; lose if the clock or all keeper lives run out.`;
+        } else if (this.gateUnlocking) {
+          this.ui.guideCopy.innerHTML = "Final step: the exit is opening. Run to the center gate and enter before the 9-second window expires.";
+        } else if (this.gateWindowExpired) {
+          this.ui.guideCopy.innerHTML = "The gate sealed. Shift and rebalance the three nodes, reconnect all three numbered bays, then activate the gate again.";
+        } else if (!pairsDone) {
+          this.ui.guideCopy.innerHTML = "Build the route <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. During crack warnings, move blocks marked <b>MOVE</b> clear; overheated blocks temporarily break their bridge.";
+        } else if (!waterDone) {
+          this.ui.guideCopy.innerHTML = "Relay water Source → Reserve → Receiver to <b>25% / 35% / 40%</b>. Use <kbd>E</kbd> and <kbd>R</kbd> to transfer, <kbd>Q</kbd> and <kbd>T</kbd> to correct, then close both valves.";
+        } else {
+          this.ui.guideCopy.innerHTML = "Bridge and water targets are ready. Keep blocks clear of spreading cracks, then stand by a valve and press <kbd>E</kbd> to time the gate.";
+        }
+        return;
+      }
 
       if (!level.showBeginnerGuide) return;
       if (this.gateOpen) {

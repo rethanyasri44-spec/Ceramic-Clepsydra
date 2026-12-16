@@ -257,6 +257,7 @@ kbd { padding: 2px 5px; border: 1px solid rgba(204, 169, 123, .28); color: #e6d4
   font-size: 11px;
   line-height: 1.48;
 }
+.guide-controls[hidden] { display: none; }
 .guide-controls {
   display: flex;
   flex-wrap: wrap;
