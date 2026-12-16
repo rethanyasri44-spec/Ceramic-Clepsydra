@@ -231,6 +231,7 @@ kbd { padding: 2px 5px; border: 1px solid rgba(204, 169, 123, .28); color: #e6d4
   font-size: 11px;
   line-height: 1.35;
 }
+.objective-item[hidden] { display: none; }
 .objective-dot {
   width: 8px;
   height: 8px;

@@ -5,6 +5,7 @@
   const GATE_OPEN_DURATION = 1.2;
   const GATE_CLOSE_DURATION = .55;
   const BLOCK_SIZE = 46;
+  const BLOCK_INTERACTION_RANGE = 138;
   const BLOCK_MAGNET_RANGE = 155;
   const BLOCK_SNAP_GAP = 22;
   const BLOCK_PAIR_TOLERANCE = 4;
@@ -84,6 +85,11 @@
       thermalCracks: true,
       showBeginnerGuide: false,
       challengeStage: true,
+      optionalChallenge: {
+        reserveTarget: 35,
+        holdDuration: 5,
+        gateBonus: 3
+      },
       blockMagnetRange: 48,
       requiredPairs: 3,
       requiredBlockConnections: [
@@ -182,6 +188,8 @@
         objectiveBalanceText: document.getElementById("objective-balance-text"),
         objectiveExit: document.getElementById("objective-exit"),
         objectiveExitText: document.getElementById("objective-exit-text"),
+        objectiveOptional: document.getElementById("objective-optional"),
+        objectiveOptionalText: document.getElementById("objective-optional-text"),
         guideCard: document.getElementById("guide-card"),
         guideCopy: document.getElementById("guide-copy"),
         status: document.getElementById("status-note"),
@@ -232,6 +240,11 @@
       this.gateWindowExpired = false;
       this.gateDisplayedTenths = -1;
       this.gateLastCountdownSecond = 0;
+      this.optionalChallengeProgress = 0;
+      this.optionalChallengeComplete = false;
+      this.optionalGateBonus = 0;
+      this.mouseDrainValve = null;
+      this.mouseDrainPointerId = null;
       this.audioContext = null;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
@@ -306,13 +319,16 @@
         }
       });
       window.addEventListener("blur", () => {
+        this.stopPointerDrain();
         this.pause();
       });
 
       this.canvas.addEventListener("pointerdown", (event) => this.handlePointerDown(event));
+      this.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
       window.addEventListener("pointermove", (event) => this.handlePointerMove(event));
       window.addEventListener("pointerup", (event) => this.handlePointerUp(event));
       window.addEventListener("pointercancel", (event) => this.handlePointerUp(event));
+      this.canvas.addEventListener("lostpointercapture", () => this.stopPointerDrain());
 
       document.getElementById("start-button").addEventListener("click", () => {
         this.initializeAudio();
@@ -504,6 +520,11 @@
       this.gateWindowExpired = false;
       this.gateDisplayedTenths = -1;
       this.gateLastCountdownSecond = 0;
+      this.optionalChallengeProgress = 0;
+      this.optionalChallengeComplete = false;
+      this.optionalGateBonus = 0;
+      this.mouseDrainValve = null;
+      this.mouseDrainPointerId = null;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.noticeTone = "";
@@ -585,6 +606,8 @@
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
       this.keys.clear();
       this.draggingBlockId = null;
+      this.mouseDrainValve = null;
+      this.mouseDrainPointerId = null;
       this.shiftPressed = false;
       this.canvas.style.cursor = "";
       this.player.jumpBuffer = 0;
@@ -601,7 +624,10 @@
         if (level.challengeStage) {
           this.ui.endEyebrow.textContent = "FINAL TEMPER · CHALLENGE COMPLETE";
           this.ui.endTitle.textContent = "The bronze holds.";
-          this.ui.endCopy.textContent = "Win condition met: all three water nodes were balanced, the three-pair bridge route was restored, and the keeper reached the exit during its 9-second gate window.";
+          const bonus = this.optionalChallengeComplete
+            ? ` The optional coolant challenge earned a ${level.optionalChallenge.gateBonus}-second gate bonus.`
+            : "";
+          this.ui.endCopy.textContent = `Win condition met: all three water nodes were balanced, the three-pair bridge route was restored, and the keeper reached the exit during its ${this.getGateWindowDuration()}-second gate window.${bonus}`;
           this.ui.endPrimaryLabel.textContent = "Return to the kiln";
           this.ui.endRestart.hidden = false;
           this.ui.endRestart.textContent = "Replay this challenge";
@@ -721,20 +747,29 @@
             : this.gateWindowExpired
               ? "Gate sealed · change and rebalance the water"
             : "Reach the Ceramic Exit Gate (locked)";
+      this.ui.objectiveOptional.hidden = !level.optionalChallenge;
+      if (level.optionalChallenge) {
+        const challenge = level.optionalChallenge;
+        const progress = Math.min(this.optionalChallengeProgress, challenge.holdDuration);
+        this.ui.objectiveOptional.dataset.state = this.optionalChallengeComplete ? "done" : "active";
+        this.ui.objectiveOptionalText.textContent = this.optionalChallengeComplete
+          ? `Coolant stable · +${challenge.gateBonus}s gate window earned`
+          : `Optional · hold Reserve at ${challenge.reserveTarget}% with valves closed (${progress.toFixed(1)}/${challenge.holdDuration}s) · +${challenge.gateBonus}s`;
+      }
 
       if (level.challengeStage) {
         if (this.gateOpen) {
           this.ui.guideCopy.innerHTML = `Gate window: <b>${this.gateWindowTimeLeft.toFixed(1)}s</b>. Reach the center exit before it seals; lose if the clock or all keeper lives run out.`;
         } else if (this.gateUnlocking) {
-          this.ui.guideCopy.innerHTML = "Final step: the exit is opening. Run to the center gate and enter before the 9-second window expires.";
+          this.ui.guideCopy.innerHTML = `Final step: the exit is opening. Run to the center gate and enter before the ${this.getGateWindowDuration()}-second window expires.`;
         } else if (this.gateWindowExpired) {
           this.ui.guideCopy.innerHTML = "The gate sealed. Shift and rebalance the three nodes, reconnect all three numbered bays, then activate the gate again.";
         } else if (!pairsDone) {
-          this.ui.guideCopy.innerHTML = "Build <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. Keep Reserve near <b>35%</b> to cool spreading cracks; move <b>MOVE</b>-marked blocks clear, then restore their bay links.";
+          this.ui.guideCopy.innerHTML = "Build <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. Move near a block before dragging or selecting it; move <b>MOVE</b>-marked blocks clear, then restore their bay links. Keep Reserve near <b>35%</b> to cool cracks. Optional: hold it in the target band with both valves closed for 5 seconds to earn +3 gate seconds.";
         } else if (!waterDone) {
-          this.ui.guideCopy.innerHTML = "Relay water Source → Reserve → Receiver to <b>25% / 35% / 40%</b>. Reserve water cools fissures. Use <kbd>E</kbd> and <kbd>R</kbd> to transfer, <kbd>Q</kbd> and <kbd>T</kbd> to correct, then close both valves.";
+          this.ui.guideCopy.innerHTML = "Relay water Source → Reserve → Receiver to <b>25% / 35% / 40%</b>. Use <kbd>E</kbd>/<kbd>R</kbd> or click a valve to transfer; hold <kbd>Q</kbd>/<kbd>T</kbd> or right-click to return water. Close both valves. Optional: stabilize Reserve in its 35% target band for 5 seconds to earn +3 gate seconds.";
         } else {
-          this.ui.guideCopy.innerHTML = "Bridge and water targets are ready. Keep Reserve near 35% to cool fissures; if a crack breaks a bridge, restore it. Reach the center exit during the 9-second gate window.";
+          this.ui.guideCopy.innerHTML = `Bridge and water targets are ready. Keep Reserve near 35% to cool fissures; if a crack breaks a bridge, restore it. Reach the center exit during the ${this.getGateWindowDuration()}-second gate window.`;
         }
         return;
       }
@@ -869,20 +904,25 @@
       return Math.hypot(playerX - valve.x, playerY - valve.y) <= valve.radius;
     }
 
+    getGateWindowDuration() {
+      return this.currentLevel().gateWindow + this.optionalGateBonus;
+    }
+
     toggleSiphonValve() {
       if (this.gateUnlocking || this.gateClosing) return;
-      if (!this.gateOpen && !this.gateWindowExpired && !this.valveOpen && this.isWaterBalanced()) {
-        this.beginGateUnlock();
-        return;
-      }
       if (!this.isNearSiphonValve()) {
         this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVE";
         this.valveNoticeTime = 1.6;
         return;
       }
+      if (!this.gateOpen && !this.gateWindowExpired && !this.valveOpen && this.isWaterBalanced()) {
+        this.beginGateUnlock();
+        return;
+      }
       if (this.valveOpen) {
         this.valveOpen = false;
         this.drainOpen = false;
+        this.playGateTone("valve");
         if (this.isWaterBalanced()) {
           this.updateHud();
           this.beginGateUnlock();
@@ -907,6 +947,7 @@
       }
       this.valveOpen = true;
       this.drainOpen = false;
+      this.playGateTone("valve");
       this.valveNotice = this.currentLevel().hasReserveNode
         ? "VALVE 1 OPEN · SOURCE → RESERVE"
         : "SIPHON OPEN · FILLING RECEIVER";
@@ -916,13 +957,13 @@
 
     startSiphonDrain() {
       if (this.gateUnlocking || this.gateClosing) return;
-      if (!this.gateOpen && !this.gateWindowExpired && !this.valveOpen && this.isPuzzleReady()) {
-        this.beginGateUnlock();
-        return;
-      }
       if (!this.isNearSiphonValve()) {
         this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVE";
         this.valveNoticeTime = 1.6;
+        return;
+      }
+      if (!this.gateOpen && !this.gateWindowExpired && !this.valveOpen && this.isPuzzleReady()) {
+        this.beginGateUnlock();
         return;
       }
       const level = this.currentLevel();
@@ -934,6 +975,7 @@
       }
       this.valveOpen = true;
       this.drainOpen = true;
+      this.playGateTone("valve");
       this.valveNotice = level.hasReserveNode
         ? "RETURNING RESERVE → SOURCE · RELEASE Q TO STOP"
         : "RETURNING WATER · RELEASE Q TO STOP";
@@ -944,6 +986,7 @@
     stopSiphonDrain() {
       this.valveOpen = false;
       this.drainOpen = false;
+      this.playGateTone("valve");
       if (this.isWaterBalanced()) {
         this.updateHud();
         this.beginGateUnlock();
@@ -1000,6 +1043,7 @@
       if (this.valve2Open) {
         this.valve2Open = false;
         this.drain2Open = false;
+        this.playGateTone("valve");
         this.valveNotice = "VALVE 2 CLOSED";
         this.valveNoticeTime = 1.2;
         this.updateHud();
@@ -1012,6 +1056,7 @@
       }
       this.valve2Open = true;
       this.drain2Open = false;
+      this.playGateTone("valve");
       this.valveNotice = "VALVE 2 OPEN · RESERVE → RECEIVER";
       this.valveNoticeTime = 1.6;
       this.updateHud();
@@ -1032,6 +1077,7 @@
       }
       this.valve2Open = true;
       this.drain2Open = true;
+      this.playGateTone("valve");
       this.valveNotice = "RETURNING RECEIVER → RESERVE · RELEASE T TO STOP";
       this.valveNoticeTime = 1.6;
       this.updateHud();
@@ -1040,6 +1086,7 @@
     stopValve2Drain() {
       this.valve2Open = false;
       this.drain2Open = false;
+      this.playGateTone("valve");
       this.updateHud();
     }
 
@@ -1091,6 +1138,7 @@
       }
 
       if (changed) this.updateHud();
+      this.updateOptionalChallenge(dt);
       if (this.gateWindowExpired && !this.isWaterBalanced()) this.gateWindowExpired = false;
       if (this.gateOpen && (!this.isWaterBalanced() || !this.isPolarityMatched())) {
         this.closeGate("WATER OR BRIDGE SHIFTED · GATE SEALED");
@@ -1098,6 +1146,29 @@
       }
       if (!this.gateWindowExpired && this.isPuzzleReady()) this.beginGateUnlock();
       this.updateObjectiveAndGuide();
+    }
+
+    updateOptionalChallenge(dt) {
+      const challenge = this.currentLevel().optionalChallenge;
+      if (!challenge || this.optionalChallengeComplete ||
+          this.gateUnlocking || this.gateOpen || this.gateClosing) return;
+      const valvesClosed = !this.valveOpen && !this.drainOpen && !this.valve2Open && !this.drain2Open;
+      const reserveStable = this.waterStatus(this.reserveWater, challenge.reserveTarget) === "correct";
+      if (!valvesClosed || !reserveStable) {
+        this.optionalChallengeProgress = 0;
+        return;
+      }
+      this.optionalChallengeProgress = Math.min(challenge.holdDuration, this.optionalChallengeProgress + dt);
+      if (this.optionalChallengeProgress < challenge.holdDuration) return;
+
+      this.optionalChallengeComplete = true;
+      this.optionalGateBonus = challenge.gateBonus;
+      this.valveNotice = `COOLANT CHALLENGE COMPLETE · +${challenge.gateBonus}s GATE WINDOW`;
+      this.noticeTone = "valid";
+      this.valveNoticeTime = 2.4;
+      const [firstValve] = this.getSiphonValvePositions();
+      this.burst(firstValve.x, firstValve.y, "#91d0a6", 14);
+      this.playGateTone("open");
     }
 
     beginGateUnlock() {
@@ -1135,7 +1206,7 @@
       if (this.gateAnimationTime >= GATE_OPEN_DURATION) {
         this.gateUnlocking = false;
         this.gateOpen = true;
-        this.gateWindowTimeLeft = this.currentLevel().gateWindow;
+        this.gateWindowTimeLeft = this.getGateWindowDuration();
         this.gateDisplayedTenths = Math.ceil(this.gateWindowTimeLeft * 10);
         this.gateLastCountdownSecond = Math.ceil(this.gateWindowTimeLeft);
         this.playGateTone("open");
@@ -1206,6 +1277,7 @@
       if (!this.audioContext) return;
       const notes = kind === "open" ? [523.25, 659.25, 783.99]
         : kind === "tick" ? [587.33]
+          : kind === "valve" ? [440, 523.25]
           : [392, 261.63];
       const now = this.audioContext.currentTime;
       notes.forEach((frequency, index) => {
@@ -1215,7 +1287,7 @@
         oscillator.type = "sine";
         oscillator.frequency.setValueAtTime(frequency, start);
         gain.gain.setValueAtTime(.0001, start);
-        gain.gain.exponentialRampToValueAtTime(kind === "tick" ? .025 : .045, start + .025);
+        gain.gain.exponentialRampToValueAtTime(kind === "tick" || kind === "valve" ? .025 : .045, start + .025);
         gain.gain.exponentialRampToValueAtTime(.0001, start + .16);
         oscillator.connect(gain);
         gain.connect(this.audioContext.destination);
@@ -1264,16 +1336,34 @@
           const pattern = THERMAL_CRACK_PATTERNS[warningCrack.patternIndex];
           this.ui.status.textContent = `⚠ ${pattern.name} CRACK IN ${Math.max(0, warningCrack.timer).toFixed(1)}s · MOVE EXPOSED BLOCKS`;
           tone = "error";
+        } else if (this.hoveredBlockId !== null && !selected) {
+          const hovered = this.blocks.find((block) => block.id === this.hoveredBlockId);
+          if (hovered) {
+            this.ui.status.textContent = this.isNearBlock(hovered)
+              ? `CLICK OR DRAG BLOCK #${hovered.id} TO PICK IT UP`
+              : `MOVE CLOSER TO PICK UP BLOCK #${hovered.id}`;
+          }
         } else if (this.isNearSiphonValve()) {
-        this.ui.status.textContent = this.valveOpen
-          ? this.drainOpen
-            ? this.isWaterBalanced() ? "IN TARGET · RELEASE Q TO LOCK BALANCE" : "RELEASING Q STOPS RETURN FLOW"
-            : this.isWaterBalanced() ? "IN TARGET · PRESS E TO CLOSE VALVE"
-              : this.isOverTransferred() ? "OVERFILLED · PRESS E THEN HOLD Q TO RETURN" : "PRESS E TO STOP SOURCE → RECEIVER FLOW"
-          : this.isOverTransferred() ? "HOLD Q TO RETURN WATER TO SOURCE"
-            : "PRESS E TO TRANSFER WATER TO RECEIVER";
+          const nearestValve = this.getNearestSiphonValve();
+          if (this.currentLevel().hasReserveNode && nearestValve.id === 2) {
+            this.ui.status.textContent = this.valve2Open
+              ? this.drain2Open ? "V2 RETURNING · RELEASE T OR RIGHT-CLICK TO STOP" : "V2 OPEN · PRESS R OR CLICK TO CLOSE"
+              : "V2 · PRESS R OR CLICK TO SEND RESERVE → RECEIVER · HOLD T / RIGHT-CLICK TO RETURN";
+          } else {
+            this.ui.status.textContent = this.valveOpen
+              ? this.drainOpen
+                ? this.isWaterBalanced() ? "IN TARGET · RELEASE Q TO LOCK BALANCE" : "RELEASING Q STOPS RETURN FLOW"
+                : this.isWaterBalanced() ? "IN TARGET · PRESS E TO CLOSE VALVE"
+                  : this.isOverTransferred() ? "OVERFILLED · PRESS E THEN HOLD Q TO RETURN" : "PRESS E OR CLICK TO STOP SOURCE → RESERVE FLOW"
+              : this.isOverTransferred() ? "HOLD Q OR RIGHT-CLICK TO RETURN WATER TO SOURCE"
+                : this.currentLevel().hasReserveNode
+                  ? "V1 · PRESS E OR CLICK TO TRANSFER SOURCE → RESERVE · HOLD Q / RIGHT-CLICK TO RETURN"
+                  : "PRESS E OR CLICK TO TRANSFER WATER · HOLD Q / RIGHT-CLICK TO RETURN";
+          }
       } else if (selected && !this.valveOpen) {
-        this.ui.status.textContent = this.getBlockSelectionPrompt(selected);
+        this.ui.status.textContent = this.isNearBlock(selected)
+          ? this.getBlockSelectionPrompt(selected)
+          : `MOVE CLOSER TO BLOCK #${selected.id}`;
       } else if (this.valveOpen) {
         this.ui.status.textContent = this.isWaterBalanced()
           ? `IN TARGET (${Math.floor(this.water)}%) · RETURN TO VALVE & PRESS E`
@@ -1485,6 +1575,34 @@
       };
     }
 
+    getSiphonValvePositions() {
+      const { source, valve, vessel } = this.environment.siphon;
+      if (!this.currentLevel().hasReserveNode) return [{ id: 1, x: valve.x, y: valve.y }];
+      const sourceBottom = source.y + 52;
+      const vesselTop = vessel.y - vessel.height + 8;
+      const reserveY = (sourceBottom + vesselTop) / 2 - 20;
+      const reserveHeight = 40;
+      return [
+        { id: 1, x: valve.x, y: (sourceBottom + reserveY) / 2 },
+        { id: 2, x: valve.x, y: (reserveY + reserveHeight + vesselTop) / 2 }
+      ];
+    }
+
+    getNearestSiphonValve() {
+      const playerX = this.player.x + this.player.width / 2;
+      const playerY = this.player.y + this.player.height / 2;
+      return this.getSiphonValvePositions()
+        .map((valve) => ({ ...valve, distance: Math.hypot(playerX - valve.x, playerY - valve.y) }))
+        .sort((a, b) => a.distance - b.distance)[0];
+    }
+
+    getValveAtPoint(x, y) {
+      const hitRadius = 20;
+      return this.getSiphonValvePositions().find((valve) =>
+        Math.hypot(x - valve.x, y - valve.y) <= hitRadius
+      ) || null;
+    }
+
     getBlockAtPoint(x, y) {
       for (let i = this.blocks.length - 1; i >= 0; i -= 1) {
         const block = this.blocks[i];
@@ -1498,6 +1616,15 @@
     getSelectedBlock() {
       if (this.selectedBlockId === null) return null;
       return this.blocks.find((block) => block.id === this.selectedBlockId) || null;
+    }
+
+    isNearBlock(block) {
+      if (!block) return false;
+      const playerX = this.player.x + this.player.width / 2;
+      const playerY = this.player.y + this.player.height / 2;
+      const blockX = block.x + block.width / 2;
+      const blockY = block.y + block.height / 2;
+      return Math.hypot(playerX - blockX, playerY - blockY) <= BLOCK_INTERACTION_RANGE;
     }
 
     getBlockSelectionPrompt(block) {
@@ -1521,8 +1648,14 @@
     }
 
     selectBlock(block) {
+      if (block && !this.isNearBlock(block)) {
+        this.valveNotice = `MOVE CLOSER TO BLOCK #${block.id}`;
+        this.valveNoticeTime = 1.4;
+        return false;
+      }
       this.selectedBlockId = block ? block.id : null;
       if (block) this.announceBlockSelection(block);
+      return true;
     }
 
     deselectBlock() {
@@ -1532,8 +1665,14 @@
     }
 
     cycleSelectedBlock(step) {
-      if (this.blocks.length === 0) return;
-      const ordered = [...this.blocks].sort((a, b) => (a.x - b.x) || (a.y - b.y));
+      const ordered = this.blocks
+        .filter((block) => this.isNearBlock(block))
+        .sort((a, b) => (a.x - b.x) || (a.y - b.y));
+      if (ordered.length === 0) {
+        this.valveNotice = "MOVE CLOSER TO A POLARITY BLOCK";
+        this.valveNoticeTime = 1.4;
+        return;
+      }
       const idx = ordered.findIndex((b) => b.id === this.selectedBlockId);
       const nextIdx = idx === -1 ? (step > 0 ? 0 : ordered.length - 1) : (idx + step + ordered.length) % ordered.length;
       this.selectBlock(ordered[nextIdx]);
@@ -1548,26 +1687,50 @@
       if (this.blocks.length === 0) return;
       const px = this.player.x + this.player.width / 2;
       const py = this.player.y + this.player.height / 2;
-      let nearest = this.blocks[0];
+      let nearest = null;
       let bestDist = Infinity;
       for (const block of this.blocks) {
         const dist = Math.hypot(block.x + block.width / 2 - px, block.y + block.height / 2 - py);
-        if (dist < bestDist) {
+        if (dist <= BLOCK_INTERACTION_RANGE && dist < bestDist) {
           bestDist = dist;
           nearest = block;
         }
       }
-      this.selectBlock(nearest);
+      if (nearest) this.selectBlock(nearest);
+      else {
+        this.valveNotice = "MOVE CLOSER TO A POLARITY BLOCK";
+        this.valveNoticeTime = 1.4;
+      }
     }
 
     handlePointerDown(event) {
-      if (!this.stateManager.is(GAME_STATE.PLAYING) || event.button !== 0) return;
+      if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
       const point = this.getCanvasPoint(event);
+      const valve = this.getValveAtPoint(point.x, point.y);
+      if (valve) {
+        event.preventDefault();
+        if (event.button === 2) {
+          if (valve.id === 1) this.startSiphonDrain();
+          else this.startValve2Drain();
+          const draining = valve.id === 1 ? this.drainOpen : this.drain2Open;
+          if (draining) {
+            this.mouseDrainValve = valve.id;
+            this.mouseDrainPointerId = event.pointerId;
+            try { this.canvas.setPointerCapture(event.pointerId); } catch {}
+          }
+        } else if (event.button === 0) {
+          if (valve.id === 1) this.toggleSiphonValve();
+          else this.toggleValve2();
+        }
+        return;
+      }
+      if (event.button !== 0) return;
       const block = this.getBlockAtPoint(point.x, point.y);
       if (!block) {
         this.deselectBlock();
         return;
       }
+      if (!this.selectBlock(block)) return;
       this.selectedBlockId = block.id;
       this.draggingBlockId = block.id;
       this.dragOffset.x = point.x - block.x;
@@ -1576,7 +1739,6 @@
       this.dragTarget.y = block.y;
       block.vx = 0;
       block.vy = 0;
-      this.announceBlockSelection(block);
       try { this.canvas.setPointerCapture(event.pointerId); } catch {}
       this.canvas.style.cursor = "grabbing";
     }
@@ -1589,17 +1751,24 @@
       }
       const point = this.getCanvasPoint(event);
       const hovered = this.getBlockAtPoint(point.x, point.y);
+      const hoveredValve = this.getValveAtPoint(point.x, point.y);
       this.hoveredBlockId = hovered ? hovered.id : null;
       if (this.draggingBlockId !== null) {
         this.dragTarget.x = point.x - this.dragOffset.x;
         this.dragTarget.y = point.y - this.dragOffset.y;
         this.canvas.style.cursor = "grabbing";
+      } else if (hoveredValve) {
+        this.canvas.style.cursor = this.isNearSiphonValve() ? "pointer" : "not-allowed";
       } else {
-        this.canvas.style.cursor = hovered ? "grab" : "";
+        this.canvas.style.cursor = hovered ? this.isNearBlock(hovered) ? "grab" : "not-allowed" : "";
       }
     }
 
     handlePointerUp(event) {
+      if (this.mouseDrainValve !== null &&
+          (!event || event.pointerId === this.mouseDrainPointerId)) {
+        this.stopPointerDrain();
+      }
       if (this.draggingBlockId === null) return;
       const dragged = this.blocks.find((b) => b.id === this.draggingBlockId) || null;
       this.draggingBlockId = null;
@@ -1613,6 +1782,14 @@
         this.trySnapBlockPair(dragged);
         this.evaluatePolarityConnections(true);
       }
+    }
+
+    stopPointerDrain() {
+      const valve = this.mouseDrainValve;
+      this.mouseDrainValve = null;
+      this.mouseDrainPointerId = null;
+      if (valve === 1 && this.drainOpen) this.stopSiphonDrain();
+      else if (valve === 2 && this.drain2Open) this.stopValve2Drain();
     }
 
     moveBlockWithCollisions(block, dx, dy) {
@@ -1679,7 +1856,8 @@
       const kbDown = this.keys.has("k") || (this.shiftPressed && this.keys.has("arrowdown"));
       const kbDirX = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
       const kbDirY = (kbDown ? 1 : 0) - (kbUp ? 1 : 0);
-      const keyboardMovingSelected = Boolean(selected && this.draggingBlockId === null && (kbDirX !== 0 || kbDirY !== 0));
+      const keyboardMovingSelected = Boolean(selected && this.isNearBlock(selected) &&
+        this.draggingBlockId === null && (kbDirX !== 0 || kbDirY !== 0));
       const magnetRange = this.getBlockMagnetRange();
 
       const magnetLinks = [];
@@ -2361,7 +2539,7 @@
         ctx.fillRect(
           this.width / 2 - timerWidth / 2,
           y - 20,
-          timerWidth * this.gateWindowTimeLeft / this.currentLevel().gateWindow,
+          timerWidth * this.gateWindowTimeLeft / this.getGateWindowDuration(),
           2
         );
       }
@@ -2539,13 +2717,13 @@
         const reserveH = 40;
         const v1Y = (sourceBottom + reserveY) / 2;
         const v2Y = (reserveY + reserveH + vesselTop) / 2;
-        this.drawSiphonValve(valve.x, v1Y, time, animated);
+        this.drawSiphonValve(valve.x, v1Y, time, animated, this.valveOpen);
         if (this.valveOpen) {
           if (this.drainOpen) this.drawSiphonStream(valve.x, reserveY, v1Y + 14, time, animated);
           else this.drawSiphonStream(valve.x, v1Y + 14, reserveY, time, animated);
         }
         this.drawReserveVessel(source.x, reserveY, sourceWidth, reserveH);
-        this.drawSiphonValve(valve.x, v2Y, time, animated);
+        this.drawSiphonValve(valve.x, v2Y, time, animated, this.valve2Open);
         if (this.valve2Open) {
           if (this.drain2Open) this.drawSiphonStream(valve.x, vesselTop, v2Y + 14, time, animated);
           else this.drawSiphonStream(valve.x, v2Y + 14, vesselTop, time, animated);
@@ -2558,7 +2736,7 @@
         ctx.fillText("V2 · R/T", valve.x - 18, v2Y + 3);
         ctx.restore();
       } else {
-        this.drawSiphonValve(valve.x, valve.y, time, animated);
+        this.drawSiphonValve(valve.x, valve.y, time, animated, this.valveOpen);
         if (this.valveOpen) {
           if (this.drainOpen) this.drawSiphonStream(valve.x, vesselTop, valve.y + 16, time, animated);
           else this.drawSiphonStream(valve.x, valve.y + 16, vesselTop, time, animated);
@@ -2709,26 +2887,26 @@
       ctx.restore();
     }
 
-    drawSiphonValve(x, y, time, animated) {
+    drawSiphonValve(x, y, time, animated, open) {
       const ctx = this.ctx;
-      const glow = this.valveOpen ? (animated ? .55 + Math.sin(time * 4) * .12 : .5) : .15;
+      const glow = open ? (animated ? .55 + Math.sin(time * 4) * .12 : .5) : .15;
       ctx.save();
-      ctx.shadowColor = this.valveOpen ? "rgba(127, 207, 194, .8)" : "rgba(202, 143, 83, .4)";
-      ctx.shadowBlur = this.valveOpen ? 15 : 7;
-      ctx.strokeStyle = this.valveOpen ? "#91c9c0" : "#b38a5a";
+      ctx.shadowColor = open ? "rgba(127, 207, 194, .8)" : "rgba(202, 143, 83, .4)";
+      ctx.shadowBlur = open ? 15 : 7;
+      ctx.strokeStyle = open ? "#91c9c0" : "#b38a5a";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(x, y, 13, 0, TAU);
       ctx.stroke();
       ctx.lineWidth = 2;
       for (let spoke = 0; spoke < 6; spoke += 1) {
-        const angle = spoke * TAU / 6 + (this.valveOpen && animated ? time * .24 : 0);
+        const angle = spoke * TAU / 6 + (open && animated ? time * .24 : 0);
         ctx.beginPath();
         ctx.moveTo(x + Math.cos(angle) * 4, y + Math.sin(angle) * 4);
         ctx.lineTo(x + Math.cos(angle) * 11, y + Math.sin(angle) * 11);
         ctx.stroke();
       }
-      ctx.fillStyle = this.valveOpen ? `rgba(148, 213, 203, ${glow})` : "#79583b";
+      ctx.fillStyle = open ? `rgba(148, 213, 203, ${glow})` : "#79583b";
       ctx.beginPath();
       ctx.arc(x, y, 4, 0, TAU);
       ctx.fill();
