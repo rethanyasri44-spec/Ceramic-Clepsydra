@@ -730,11 +730,11 @@
         } else if (this.gateWindowExpired) {
           this.ui.guideCopy.innerHTML = "The gate sealed. Shift and rebalance the three nodes, reconnect all three numbered bays, then activate the gate again.";
         } else if (!pairsDone) {
-          this.ui.guideCopy.innerHTML = "Build the route <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. During crack warnings, move blocks marked <b>MOVE</b> clear; overheated blocks temporarily break their bridge.";
+          this.ui.guideCopy.innerHTML = "Build <b>#1↔#2 → #3↔#4 → #5↔#6</b> in Bays 1–3. Keep Reserve near <b>35%</b> to cool spreading cracks; move <b>MOVE</b>-marked blocks clear, then restore their bay links.";
         } else if (!waterDone) {
-          this.ui.guideCopy.innerHTML = "Relay water Source → Reserve → Receiver to <b>25% / 35% / 40%</b>. Use <kbd>E</kbd> and <kbd>R</kbd> to transfer, <kbd>Q</kbd> and <kbd>T</kbd> to correct, then close both valves.";
+          this.ui.guideCopy.innerHTML = "Relay water Source → Reserve → Receiver to <b>25% / 35% / 40%</b>. Reserve water cools fissures. Use <kbd>E</kbd> and <kbd>R</kbd> to transfer, <kbd>Q</kbd> and <kbd>T</kbd> to correct, then close both valves.";
         } else {
-          this.ui.guideCopy.innerHTML = "Bridge and water targets are ready. Keep blocks clear of spreading cracks, then stand by a valve and press <kbd>E</kbd> to time the gate.";
+          this.ui.guideCopy.innerHTML = "Bridge and water targets are ready. Keep Reserve near 35% to cool fissures; if a crack breaks a bridge, restore it. Reach the center exit during the 9-second gate window.";
         }
         return;
       }
@@ -3273,6 +3273,12 @@
       return this.clamp(this.elapsed / Math.max(1, this.currentLevel().duration * .82), 0, 1);
     }
 
+    getThermalCoolingFactor() {
+      const level = this.currentLevel();
+      if (!level.hasReserveNode || level.reserveTargetWater <= 0) return 0;
+      return this.clamp(this.reserveWater / level.reserveTargetWater, 0, 1);
+    }
+
     getThermalCrackSpread(crack) {
       if (crack.state === "warning") {
         return .2 + .3 * (1 - this.clamp(crack.timer / crack.warningDuration, 0, 1));
@@ -3287,9 +3293,10 @@
       if (spread <= 0) return [];
       const worldWidth = this.environment.right - this.environment.left;
       const difficulty = this.getThermalDifficulty();
+      const cooling = this.getThermalCoolingFactor();
       const envelopeWidth = Math.min(
         worldWidth * .3,
-        Math.max(36, worldWidth * (.14 + difficulty * .14) * spread)
+        Math.max(36, worldWidth * (.14 + difficulty * .14) * spread * (1 - cooling * .18))
       );
       const lane = THERMAL_CRACK_LANES[crack.laneIndex];
       const center = this.clamp(
@@ -3308,19 +3315,24 @@
     }
 
     getThermalCrackHeight(spread) {
-      return 30 + (110 + 190 * this.getThermalDifficulty()) * spread;
+      return (30 + (110 + 190 * this.getThermalDifficulty()) * spread) *
+        (1 - this.getThermalCoolingFactor() * .18);
+    }
+
+    isBlockInThermalZone(block, crack, spread) {
+      const hotTop = this.environment.groundY - this.getThermalCrackHeight(spread);
+      return this.getThermalCrackSegments(crack, spread).some((segment) =>
+        block.x + block.width > segment.x &&
+        block.x < segment.x + segment.width &&
+        block.y + block.height > hotTop &&
+        block.y < this.environment.groundY
+      );
     }
 
     isBlockInThermalPreview(block) {
       return this.thermalCracks.some((crack) => {
         if (crack.state !== "warning") return false;
-        const hotTop = this.environment.groundY - this.getThermalCrackHeight(1);
-        return this.getThermalCrackSegments(crack, 1).some((segment) =>
-          block.x + block.width > segment.x &&
-          block.x < segment.x + segment.width &&
-          block.y + block.height > hotTop &&
-          block.y < this.environment.groundY
-        );
+        return this.isBlockInThermalZone(block, crack, 1);
       });
     }
 
@@ -3398,13 +3410,7 @@
         block.scorchTime = Math.max(0, block.scorchTime - dt);
         const exposed = activeCracks.some((crack) => {
           const spread = this.getThermalCrackSpread(crack);
-          const hotTop = groundY - this.getThermalCrackHeight(spread);
-          return this.getThermalCrackSegments(crack, spread).some((segment) =>
-            block.x + block.width > segment.x &&
-            block.x < segment.x + segment.width &&
-            block.y + block.height > hotTop &&
-            block.y < groundY
-          );
+          return this.isBlockInThermalZone(block, crack, spread);
         });
         if (exposed && block.scorchTime <= 0) {
           block.heatExposure += dt;
