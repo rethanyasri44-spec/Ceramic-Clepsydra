@@ -146,6 +146,8 @@
         <nav class="menu-actions" aria-label="Main menu">
           <button class="menu-button menu-play" id="start-button" type="button"><span class="menu-button-mark"
               aria-hidden="true">↗</span><span>Play Game</span></button>
+          <button class="menu-button" id="level-select-button" type="button"><span class="menu-button-mark"
+              aria-hidden="true">Ⅱ</span><span>Choose Level</span></button>
           <button class="menu-button" id="how-to-button" type="button"><span class="menu-button-mark"
               aria-hidden="true">Ⅰ</span><span>How to Play</span></button>
           <button class="menu-button" id="settings-button" type="button"><span class="menu-button-mark"
@@ -158,6 +160,42 @@
             <span>BLOCKS NEARBY <kbd>DRAG</kbd> / <kbd>1–6</kbd> SELECT / <kbd>IJKL</kbd> MOVE</span>
           </div>
         </nav>
+      </div>
+    </section>
+
+    <section class="screen" id="level-select-screen" hidden>
+      <div class="screen-card compact-card menu-panel">
+        <span class="eyebrow">THE KILN'S MEASURES</span>
+        <h2>Choose a level</h2>
+        <p class="intro-copy">Completed levels stay unlocked on this device.</p>
+        <div class="level-options">
+          <button class="level-option" id="level-1-button" type="button">
+            <span class="level-option-number">I</span>
+            <span><b>THE FIRST FIRING</b><small>Learn the siphon and polarity bridge.</small></span>
+            <span class="level-option-state" id="level-1-state">UNLOCKED</span>
+          </button>
+          <button class="level-option" id="level-2-button" type="button">
+            <span class="level-option-number">II</span>
+            <span><b>THE BRONZE TEMPERING</b><small>Three water nodes, three bridge bays, and thermal cracks.</small></span>
+            <span class="level-option-state" id="level-2-state">LOCKED</span>
+          </button>
+        </div>
+        <button class="primary-button" id="level-select-back-button" type="button">Back to the kiln <span
+            aria-hidden="true">↗</span></button>
+      </div>
+    </section>
+
+    <section class="screen" id="level-intro-screen" hidden>
+      <div class="screen-card level-intro-card">
+        <span class="eyebrow" id="intro-eyebrow">LEVEL 1 · THE FIRST FIRING</span>
+        <h2 id="intro-title">The First Firing</h2>
+        <p class="intro-copy" id="intro-copy"></p>
+        <div class="intro-objectives" id="intro-objectives"></div>
+        <div class="intro-actions">
+          <button class="primary-button" id="begin-level-button" type="button">Enter the kiln <span
+              aria-hidden="true">↗</span></button>
+          <button class="text-button" id="intro-back-button" type="button">Back to level select</button>
+        </div>
       </div>
     </section>
 
@@ -250,17 +288,19 @@
     <section class="screen" id="end-screen" hidden>
       <div class="screen-card compact-card">
         <span class="eyebrow" id="end-eyebrow">THE MEASURE RUNS DRY</span>
+        <span class="result-mark" id="end-mark" aria-hidden="true">✦</span>
         <h2 id="end-title">The kiln grows quiet.</h2>
         <p class="intro-copy" id="end-copy"></p>
         <div class="end-actions">
           <button class="primary-button" id="end-primary-button" type="button"><span class="button-label"
-              id="end-primary-label">Restart this level</span><span aria-hidden="true">↗</span></button>
-          <button class="text-button" id="end-restart-button" type="button" hidden>Replay this level</button>
-          <button class="text-button" id="end-menu-button" type="button" hidden>Return to main menu</button>
+              id="end-primary-label">Next level</span><span aria-hidden="true">↗</span></button>
+          <button class="text-button" id="end-restart-button" type="button">Retry level</button>
+          <button class="text-button" id="end-menu-button" type="button">Main menu</button>
         </div>
       </div>
     </section>
 
+    <div class="level-transition" id="level-transition" hidden aria-hidden="true"></div>
     <footer class="footer-note" id="footer-note" hidden>
       <span>FIRED CLAY · RUNNING WATER · UNREPEATED TIME</span>
       <span>ESC TO PAUSE</span>

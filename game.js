@@ -14,6 +14,7 @@
   const CRACK_ACTIVE_DURATION = 2.4;
   const CRACK_SCORCH_DURATION = 1.8;
   const CRACK_SCORCH_THRESHOLD = .55;
+  const PROGRESS_STORAGE_KEY = "ceramic-clepsydra-highest-unlocked-v1";
   const THERMAL_CRACK_PATTERNS = Object.freeze([
     { name: "LINE", segments: [{ offset: 0, scale: 1 }] },
     { name: "FORK", segments: [
@@ -35,6 +36,7 @@
   const TAU = Math.PI * 2;
   const GAME_STATE = Object.freeze({
     MENU: "MENU",
+    LEVEL_INTRO: "LEVEL_INTRO",
     PLAYING: "PLAYING",
     PAUSED: "PAUSED",
     LEVEL_COMPLETE: "LEVEL_COMPLETE",
@@ -100,11 +102,12 @@
     }
   ]);
   const ALLOWED_TRANSITIONS = Object.freeze({
-    MENU: [GAME_STATE.PLAYING],
+    MENU: [GAME_STATE.LEVEL_INTRO],
+    LEVEL_INTRO: [GAME_STATE.PLAYING, GAME_STATE.MENU],
     PLAYING: [GAME_STATE.PAUSED, GAME_STATE.LEVEL_COMPLETE, GAME_STATE.GAME_OVER, GAME_STATE.MENU],
     PAUSED: [GAME_STATE.PLAYING, GAME_STATE.MENU],
-    LEVEL_COMPLETE: [GAME_STATE.PLAYING, GAME_STATE.MENU],
-    GAME_OVER: [GAME_STATE.PLAYING, GAME_STATE.MENU]
+    LEVEL_COMPLETE: [GAME_STATE.PLAYING, GAME_STATE.LEVEL_INTRO, GAME_STATE.MENU],
+    GAME_OVER: [GAME_STATE.PLAYING, GAME_STATE.LEVEL_INTRO, GAME_STATE.MENU]
   });
 
   class GameStateManager {
@@ -139,6 +142,9 @@
       this.ui = {
         hud: document.getElementById("hud"),
         start: document.getElementById("start-screen"),
+        levelSelect: document.getElementById("level-select-screen"),
+        levelIntro: document.getElementById("level-intro-screen"),
+        levelTransition: document.getElementById("level-transition"),
         howTo: document.getElementById("how-to-screen"),
         settings: document.getElementById("settings-screen"),
         pause: document.getElementById("pause-screen"),
@@ -179,12 +185,23 @@
         hudThermalSignal: document.getElementById("hud-thermal-signal"),
         lives: document.getElementById("lives-count"),
         endEyebrow: document.getElementById("end-eyebrow"),
+        endMark: document.getElementById("end-mark"),
         endTitle: document.getElementById("end-title"),
         endCopy: document.getElementById("end-copy"),
         endPrimary: document.getElementById("end-primary-button"),
         endPrimaryLabel: document.getElementById("end-primary-label"),
         endRestart: document.getElementById("end-restart-button"),
         endMenu: document.getElementById("end-menu-button"),
+        introEyebrow: document.getElementById("intro-eyebrow"),
+        introTitle: document.getElementById("intro-title"),
+        introCopy: document.getElementById("intro-copy"),
+        introObjectives: document.getElementById("intro-objectives"),
+        beginLevel: document.getElementById("begin-level-button"),
+        introBack: document.getElementById("intro-back-button"),
+        levelOneButton: document.getElementById("level-1-button"),
+        levelTwoButton: document.getElementById("level-2-button"),
+        levelOneState: document.getElementById("level-1-state"),
+        levelTwoState: document.getElementById("level-2-state"),
         pauseButton: document.getElementById("pause-button"),
         soundToggle: document.getElementById("sound-toggle"),
         soundMuted: document.getElementById("sound-muted"),
@@ -216,6 +233,10 @@
       this.dpr = 1;
       this.menuView = "main";
       this.levelIndex = 0;
+      this.highestUnlockedLevel = this.loadProgress();
+      this.pendingLevelIndex = 0;
+      this.pendingLevelResetLives = false;
+      this.levelTransitionPhase = "";
       this.keys = new Set();
       this.shiftPressed = false;
       this.items = [];
@@ -290,6 +311,7 @@
       this.bindEvents();
       this.resize();
       this.makeAmbient();
+      this.updateLevelSelect();
       this.updateHud();
       this.renderState();
       this.frame = this.frame.bind(this);
@@ -360,6 +382,28 @@
       document.getElementById("start-button").addEventListener("click", () => {
         this.initializeAudio();
         this.startNewGame();
+      });
+      document.getElementById("level-select-button").addEventListener("click", () => this.setMenuView("levels"));
+      document.getElementById("level-select-back-button").addEventListener("click", () => this.setMenuView("main"));
+      this.ui.levelOneButton.addEventListener("click", () => this.beginLevelIntro(0));
+      this.ui.levelTwoButton.addEventListener("click", () => this.beginLevelIntro(1));
+      this.ui.beginLevel.addEventListener("click", () => {
+        this.initializeAudio();
+        this.transitionToLevel(this.pendingLevelIndex, this.pendingLevelResetLives);
+      });
+      this.ui.introBack.addEventListener("click", () => this.returnToLevelSelect());
+      this.ui.levelTransition.addEventListener("animationend", (event) => {
+        if (event.target !== this.ui.levelTransition) return;
+        if (this.levelTransitionPhase === "cover") {
+          this.levelTransitionPhase = "reveal";
+          this.loadLevel(this.pendingLevelIndex, this.pendingLevelResetLives);
+          this.ui.levelTransition.classList.remove("transition-cover");
+          this.ui.levelTransition.classList.add("transition-reveal");
+        } else if (this.levelTransitionPhase === "reveal") {
+          this.levelTransitionPhase = "";
+          this.ui.levelTransition.classList.remove("transition-cover", "transition-reveal");
+          this.ui.levelTransition.hidden = true;
+        }
       });
       document.getElementById("how-to-button").addEventListener("click", () => this.setMenuView("how-to"));
       document.getElementById("settings-button").addEventListener("click", () => this.setMenuView("settings"));
@@ -516,13 +560,100 @@
       return LEVELS[this.levelIndex];
     }
 
+    loadProgress() {
+      try {
+        const savedLevel = Number(window.localStorage.getItem(PROGRESS_STORAGE_KEY));
+        if (Number.isInteger(savedLevel)) {
+          return this.clamp(savedLevel, 0, LEVELS.length - 1);
+        }
+      } catch (error) {
+        console.warn("Campaign progress could not be loaded.", error);
+      }
+      return 0;
+    }
+
+    saveProgress() {
+      try {
+        window.localStorage.setItem(PROGRESS_STORAGE_KEY, String(this.highestUnlockedLevel));
+      } catch (error) {
+        console.warn("Campaign progress could not be saved.", error);
+      }
+    }
+
+    unlockNextLevel() {
+      if (this.levelIndex >= LEVELS.length - 1 || this.highestUnlockedLevel > this.levelIndex) return;
+      this.highestUnlockedLevel = this.levelIndex + 1;
+      this.saveProgress();
+      this.updateLevelSelect();
+    }
+
+    updateLevelSelect() {
+      const levels = [
+        { button: this.ui.levelOneButton, state: this.ui.levelOneState },
+        { button: this.ui.levelTwoButton, state: this.ui.levelTwoState }
+      ];
+      levels.forEach(({ button, state }, index) => {
+        const unlocked = index <= this.highestUnlockedLevel;
+        button.disabled = !unlocked;
+        button.setAttribute("aria-label", `Level ${index + 1}: ${LEVELS[index].name.replace("THE ", "")}, ${unlocked ? "unlocked" : "locked"}`);
+        state.textContent = unlocked ? index < this.highestUnlockedLevel ? "COMPLETE" : "UNLOCKED" : "LOCKED";
+      });
+    }
+
+    renderLevelIntro() {
+      const level = LEVELS[this.pendingLevelIndex];
+      this.ui.introEyebrow.textContent = `LEVEL ${this.pendingLevelIndex + 1} · ${level.name}`;
+      this.ui.introTitle.textContent = level.name.replace(/^THE /, "").toLowerCase()
+        .replace(/\b\w/g, (letter) => letter.toUpperCase());
+      if (level.hasReserveNode) {
+        this.ui.introCopy.textContent = "The bronze tempering demands a coordinated relay: divide the source into a reserve, then feed the receiver without losing the keeper to the kiln's spreading fissures.";
+        this.ui.introObjectives.innerHTML = `
+          <div><b>WATER RELAY</b><span>Source ${level.sourceTargetWater}% · Reserve ${level.reserveTargetWater}% · Receiver ${level.targetWater}%</span></div>
+          <div><b>POLARITY BRIDGES</b><span>Join #1↔#2, #3↔#4, and #5↔#6 in Bays 1–3.</span></div>
+          <div><b>THERMAL CRACKS</b><span>Read warnings, move out of danger, and restore scorched links.</span></div>
+          <div><b>EXIT</b><span>Reach the center gate during its ${level.gateWindow}-second window. Time or lives reaching zero ends the attempt.</span></div>`;
+      } else {
+        this.ui.introCopy.textContent = "Learn the old siphon and the keeper's first polarity bridge. Balance the source and receiver, then reach the ceramic gate before its brief opening seals.";
+        this.ui.introObjectives.innerHTML = `
+          <div><b>WATER</b><span>Balance Source ${level.sourceTargetWater}% and Receiver ${level.targetWater}% (±${level.balanceTolerance}%).</span></div>
+          <div><b>POLARITY BRIDGE</b><span>Connect opposite-polarity blocks #1 and #2.</span></div>
+          <div><b>EXIT</b><span>Reach the center gate during its ${level.gateWindow}-second window. Time or lives reaching zero ends the attempt.</span></div>`;
+      }
+      this.ui.beginLevel.textContent = "Begin level";
+    }
+
+    beginLevelIntro(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= LEVELS.length || index > this.highestUnlockedLevel) return;
+      this.pendingLevelIndex = index;
+      this.pendingLevelResetLives = true;
+      this.renderLevelIntro();
+      this.stateManager.transition(GAME_STATE.LEVEL_INTRO);
+    }
+
+    returnToLevelSelect() {
+      this.menuView = "levels";
+      this.updateLevelSelect();
+      this.stateManager.transition(GAME_STATE.MENU);
+    }
+
+    transitionToLevel(index, resetLives) {
+      if (!Number.isInteger(index) || index < 0 || index >= LEVELS.length || this.levelTransitionPhase) return;
+      this.pendingLevelIndex = index;
+      this.pendingLevelResetLives = resetLives;
+      this.ui.levelTransition.hidden = false;
+      this.ui.levelTransition.classList.remove("transition-cover", "transition-reveal");
+      void this.ui.levelTransition.offsetWidth;
+      this.ui.levelTransition.classList.add("transition-cover");
+      this.levelTransitionPhase = "cover";
+    }
+
     startNewGame() {
       this.lives = START_LIVES;
-      this.loadLevel(0, false);
+      this.beginLevelIntro(0);
     }
 
     restartLevel() {
-      this.loadLevel(this.levelIndex, true);
+      this.transitionToLevel(this.levelIndex, true);
     }
 
     loadLevel(index, resetLives) {
@@ -599,10 +730,11 @@
     }
 
     setMenuView(view) {
-      if (!["main", "how-to", "settings"].includes(view)) {
+      if (!["main", "levels", "how-to", "settings"].includes(view)) {
         throw new Error(`Unknown menu view: ${view}`);
       }
       this.menuView = view;
+      if (view === "levels") this.updateLevelSelect();
       this.renderState();
     }
 
@@ -616,14 +748,15 @@
     }
 
     continueToNextLevel() {
-      if (!this.stateManager.is(GAME_STATE.LEVEL_COMPLETE) || this.levelIndex >= LEVELS.length - 1) return;
-      this.loadLevel(this.levelIndex + 1, false);
+      if (!this.stateManager.is(GAME_STATE.LEVEL_COMPLETE) ||
+          this.levelIndex >= LEVELS.length - 1 ||
+          this.levelIndex + 1 > this.highestUnlockedLevel) return;
+      this.beginLevelIntro(this.levelIndex + 1);
     }
 
     handleEndPrimaryAction() {
       if (this.stateManager.is(GAME_STATE.LEVEL_COMPLETE)) {
-        if (this.levelIndex < LEVELS.length - 1) this.continueToNextLevel();
-        else this.returnToMenu();
+        this.continueToNextLevel();
       } else if (this.stateManager.is(GAME_STATE.GAME_OVER)) {
         this.restartLevel();
       }
@@ -633,18 +766,22 @@
       const state = this.stateManager.current;
       const inMenu = state === GAME_STATE.MENU;
       this.ui.start.hidden = !inMenu || this.menuView !== "main";
+      this.ui.levelSelect.hidden = !inMenu || this.menuView !== "levels";
+      this.ui.levelIntro.hidden = state !== GAME_STATE.LEVEL_INTRO;
       this.ui.howTo.hidden = !inMenu || this.menuView !== "how-to";
       this.ui.settings.hidden = !inMenu || this.menuView !== "settings";
       this.ui.pause.hidden = state !== GAME_STATE.PAUSED;
       this.ui.end.hidden = state !== GAME_STATE.LEVEL_COMPLETE && state !== GAME_STATE.GAME_OVER;
-      this.ui.hud.hidden = inMenu;
+      this.ui.hud.hidden = inMenu || state === GAME_STATE.LEVEL_INTRO;
       this.ui.pauseButton.hidden = state !== GAME_STATE.PLAYING;
-      this.ui.footer.hidden = inMenu || state === GAME_STATE.PLAYING;
+      this.ui.soundToggle.hidden = inMenu || state === GAME_STATE.LEVEL_INTRO;
+      this.ui.footer.hidden = inMenu || state === GAME_STATE.PLAYING || state === GAME_STATE.LEVEL_INTRO;
       this.ui.levelGuide.hidden = state !== GAME_STATE.PLAYING;
       this.ui.guideCard.hidden = !this.currentLevel().showBeginnerGuide && !this.currentLevel().challengeStage;
       this.ui.guideControls.hidden = this.currentLevel().challengeStage;
       this.ui.status.hidden = state !== GAME_STATE.PLAYING;
       this.ui.gateWindowStat.hidden = !this.gateOpen;
+      if (state === GAME_STATE.LEVEL_INTRO) this.renderLevelIntro();
       if (state === GAME_STATE.LEVEL_COMPLETE || state === GAME_STATE.GAME_OVER) this.showResult();
     }
 
@@ -671,49 +808,30 @@
       const level = this.currentLevel();
       const completed = this.stateManager.is(GAME_STATE.LEVEL_COMPLETE);
       const finalLevel = this.levelIndex === LEVELS.length - 1;
+      this.ui.end.dataset.result = completed ? "victory" : "failure";
+      this.ui.endMark.textContent = completed ? "✦" : "×";
+      this.ui.endPrimary.hidden = !completed || finalLevel;
+      this.ui.endRestart.hidden = false;
+      this.ui.endMenu.hidden = false;
+      this.ui.endRestart.textContent = `Retry ${this.levelIndex === 0 ? "Level 1" : "Level 2"}`;
+      this.ui.endMenu.textContent = "Main Menu";
       if (completed) {
-        if (level.challengeStage) {
-          this.ui.endEyebrow.textContent = "FINAL TEMPER · CHALLENGE COMPLETE";
-          this.ui.endTitle.textContent = "The bronze holds.";
-          const bonus = this.optionalChallengeComplete
-            ? ` The optional coolant challenge earned a ${level.optionalChallenge.gateBonus}-second gate bonus.`
-            : "";
-          this.ui.endCopy.textContent = `Win condition met: all three water nodes were balanced, the three-pair bridge route was restored, and the keeper reached the exit during its ${this.getGateWindowDuration()}-second gate window.${bonus}`;
-          this.ui.endPrimaryLabel.textContent = "Return to the kiln";
-          this.ui.endRestart.hidden = false;
-          this.ui.endRestart.textContent = "Replay this challenge";
-          this.ui.endMenu.hidden = true;
-          return;
-        }
-        this.ui.endEyebrow.textContent = `LEVEL ${this.levelIndex + 1} COMPLETE`;
-        this.ui.endTitle.textContent = "The keeper passes the gate.";
-        this.ui.endCopy.textContent = finalLevel
-          ? `Both water nodes were balanced within ${level.balanceTolerance}%, opening the ceramic exit gate. The keeper reached the exit and the clepsydra keeps its measure.`
-          : `Both water nodes were balanced within ${level.balanceTolerance}%, opening the ceramic exit gate. The keeper reached the exit—the bronze tempering awaits in level ${this.levelIndex + 2}.`;
-        this.ui.endPrimaryLabel.textContent = finalLevel ? "Return to the kiln" : `Continue to level ${this.levelIndex + 2}`;
-        this.ui.endRestart.hidden = false;
-        this.ui.endRestart.textContent = "Replay this level";
-        this.ui.endMenu.hidden = finalLevel;
+        this.ui.endEyebrow.textContent = level.challengeStage ? "FINAL TEMPER · VICTORY" : "FIRST FIRING · VICTORY";
+        this.ui.endTitle.textContent = finalLevel ? "The bronze holds." : "The keeper passes.";
+        this.ui.endCopy.textContent = level.hasReserveNode
+          ? `The keeper reached the exit with Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, and Receiver ${Math.floor(this.water)}% balanced, all ${level.requiredPairs} polarity bridges stable, and the ${this.getGateWindowDuration()}-second gate window active.${this.optionalChallengeComplete ? ` The optional coolant challenge earned a ${level.optionalChallenge.gateBonus}-second bonus.` : ""}`
+          : `The keeper balanced Source ${Math.floor(this.sourceWater)}% and Receiver ${Math.floor(this.water)}%, connected the opposite-polarity bridge, and reached the exit during the ${level.gateWindow}-second opening. Level 2 is now unlocked.`;
+        this.ui.endPrimaryLabel.textContent = "Next Level";
       } else {
-        if (level.challengeStage) {
-          this.ui.endEyebrow.textContent = "FINAL TEMPER · CHALLENGE FAILED";
-          this.ui.endTitle.textContent = this.lives <= 0 ? "The keeper has fallen." : "The measure ran out.";
-          this.ui.endCopy.textContent = this.lives <= 0
-            ? `Lose condition met: all keeper lives were lost. Water at failure — Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, Receiver ${Math.floor(this.water)}%.`
-            : `Lose condition met: the challenge clock reached zero before the keeper reached the exit. Water at failure — Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, Receiver ${Math.floor(this.water)}%.`;
-          this.ui.endPrimaryLabel.textContent = "Restart challenge";
-          this.ui.endRestart.hidden = true;
-          this.ui.endMenu.hidden = false;
-          return;
-        }
-        this.ui.endEyebrow.textContent = "THE MEASURE RUNS DRY";
-        this.ui.endTitle.textContent = "The kiln grows quiet.";
-        this.ui.endCopy.textContent = this.lives <= 0
-          ? `The keeper fell with the source at ${Math.floor(this.sourceWater)}% and receiver at ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`
-          : `Time ran out with the source at ${Math.floor(this.sourceWater)}% and receiver at ${Math.floor(this.water)}% in level ${this.levelIndex + 1}.`;
-        this.ui.endPrimaryLabel.textContent = "Restart this level";
-        this.ui.endRestart.hidden = true;
-        this.ui.endMenu.hidden = false;
+        this.ui.endEyebrow.textContent = level.challengeStage ? "FINAL TEMPER · ATTEMPT ENDED" : "THE FIRING · ATTEMPT ENDED";
+        this.ui.endTitle.textContent = this.lives <= 0 ? "The keeper has fallen." : "The measure ran out.";
+        const cause = this.lives <= 0
+          ? "The keeper lost all three lives."
+          : "The level timer reached zero.";
+        const nodes = level.hasReserveNode
+          ? `Source ${Math.floor(this.sourceWater)}%, Reserve ${Math.floor(this.reserveWater)}%, Receiver ${Math.floor(this.water)}%.`
+          : `Source ${Math.floor(this.sourceWater)}%, Receiver ${Math.floor(this.water)}%.`;
+        this.ui.endCopy.textContent = `${cause} ${nodes} Retry to reset this level, or return to the menu.`;
       }
     }
 
@@ -1501,6 +1619,7 @@
       if (!this.stateManager.is(GAME_STATE.PLAYING) || !this.gateOpen) return;
       const gate = this.getExitGateBounds();
       this.burst(gate.x + gate.width / 2, gate.y + gate.height * .6, "#b9e3c2", 24);
+      this.unlockNextLevel();
       this.updateHud();
       this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
     }
