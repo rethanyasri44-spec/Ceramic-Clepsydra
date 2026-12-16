@@ -371,6 +371,10 @@
       this.valveNoticeTime = 0;
       this.noticeTone = "";
       this.lastFrame = 0;
+      this.lastDrawTime = 0;
+      this.resizeFrame = 0;
+      this.maxParticles = 220;
+      this.visible = !document.hidden;
       this.player = {
         x: 0, y: 0, width: 38, height: 50, vx: 0, vy: 0,
         grounded: true, facing: 1, state: "idle", animationTime: 0,
@@ -386,6 +390,7 @@
       this.stateManager = new GameStateManager(() => this.renderState());
 
       this.bindEvents();
+      this.installCanvasCompatibility();
       this.resize();
       this.makeAmbient();
       this.updateLevelSelect();
@@ -395,8 +400,42 @@
       requestAnimationFrame(this.frame);
     }
 
+    installCanvasCompatibility() {
+      if (typeof this.ctx.roundRect === "function") return;
+      this.ctx.roundRect = (x, y, width, height, radius) => {
+        const r = typeof radius === "number" ? radius : 0;
+        const ctx = this.ctx;
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + width - r, y);
+        ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+        ctx.lineTo(x + width, y + height - r);
+        ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+        ctx.lineTo(x + r, y + height);
+        ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      };
+    }
+
     bindEvents() {
-      window.addEventListener("resize", () => this.resize());
+      window.addEventListener("resize", () => {
+        if (this.resizeFrame) cancelAnimationFrame(this.resizeFrame);
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.resizeFrame = 0;
+          this.resize();
+        });
+      });
+      document.addEventListener("visibilitychange", () => {
+        this.visible = !document.hidden;
+        this.lastFrame = 0;
+        if (!this.visible) {
+          this.keys.clear();
+          this.stopPointerDrain();
+          this.pause();
+        }
+      });
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
         this.shiftPressed = event.shiftKey;
@@ -528,7 +567,10 @@
         this.saveSettings();
       });
       this.ui.hintButton.addEventListener("click", () => this.toggleHint());
-      document.getElementById("resume-button").addEventListener("click", () => this.stateManager.transition(GAME_STATE.PLAYING));
+      document.getElementById("resume-button").addEventListener("click", () => {
+        this.lastFrame = 0;
+        this.stateManager.transition(GAME_STATE.PLAYING);
+      });
       document.getElementById("restart-button").addEventListener("click", () => this.restartLevel());
       document.getElementById("pause-menu-button").addEventListener("click", () => this.returnToMenu());
       this.ui.endPrimary.addEventListener("click", () => this.handleEndPrimaryAction());
@@ -547,7 +589,11 @@
     resize() {
       this.width = window.innerWidth;
       this.height = window.innerHeight;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelBudget = this.width * this.height * 1.25;
+      const preferredDpr = window.devicePixelRatio || 1;
+      this.dpr = pixelBudget > 2200000
+        ? Math.min(preferredDpr, 1.25)
+        : Math.min(preferredDpr, 1.5);
       this.canvas.width = Math.round(this.width * this.dpr);
       this.canvas.height = Math.round(this.height * this.dpr);
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -669,7 +715,9 @@
     }
 
     makeAmbient() {
-      const count = Math.max(24, Math.min(70, Math.round(this.width * this.height / 17000)));
+      const count = this.reduceMotion
+        ? 12
+        : Math.max(18, Math.min(48, Math.round(this.width * this.height / 26000)));
       this.ambient = Array.from({ length: count }, () => ({
         x: Math.random() * this.width,
         y: Math.random() * this.height,
@@ -1019,7 +1067,10 @@
 
     togglePause() {
       if (this.stateManager.is(GAME_STATE.PLAYING)) this.pause();
-      else if (this.stateManager.is(GAME_STATE.PAUSED)) this.stateManager.transition(GAME_STATE.PLAYING);
+      else if (this.stateManager.is(GAME_STATE.PAUSED)) {
+        this.lastFrame = 0;
+        this.stateManager.transition(GAME_STATE.PLAYING);
+      }
     }
 
     pause() {
@@ -1297,10 +1348,21 @@
     }
 
     frame(timestamp) {
+      if (!this.visible) {
+        this.lastFrame = 0;
+        requestAnimationFrame(this.frame);
+        return;
+      }
+      if (this.width !== window.innerWidth || this.height !== window.innerHeight) {
+        this.resize();
+      }
       const dt = this.lastFrame ? Math.min((timestamp - this.lastFrame) / 1000, .04) : 0;
       this.lastFrame = timestamp;
-      this.update(dt);
-      this.draw(timestamp / 1000);
+      if (this.stateManager.is(GAME_STATE.PLAYING) || timestamp - this.lastDrawTime >= 16) {
+        this.update(dt);
+        this.draw(timestamp / 1000);
+        this.lastDrawTime = timestamp;
+      }
       requestAnimationFrame(this.frame);
     }
 
@@ -1323,13 +1385,17 @@
         this.updateHudSignals();
       }
 
-      this.particles = this.particles.filter((particle) => {
+      let particleCount = 0;
+      for (const particle of this.particles) {
         particle.x += particle.vx * dt;
         particle.y += particle.vy * dt;
         particle.vy += 24 * dt;
         particle.life -= dt;
-        return particle.life > 0;
-      });
+        if (particle.life > 0) {
+          this.particles[particleCount++] = particle;
+        }
+      }
+      this.particles.length = particleCount;
       if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.8);
 
       this.elapsed += dt;
@@ -1356,6 +1422,7 @@
         this.spawnClock = Math.max(level.spawnMinimum, level.spawnBase - this.elapsed * .004) + Math.random() * level.spawnJitter;
       }
 
+      let activeItemCount = 0;
       for (const item of this.items) {
         item.y += item.speed * dt;
         item.rotation += item.spin * dt;
@@ -1377,13 +1444,16 @@
             }
           }
           this.updateHud();
-          continue;
+          item.caught = true;
         }
-        if (this.resolveBlockHazardCollision(item) || this.resolveGroundCollision(item)) {
-          continue;
+        if (!item.caught && (this.resolveBlockHazardCollision(item) || this.resolveGroundCollision(item))) {
+          item.caught = true;
+        }
+        if (!item.caught) {
+          this.items[activeItemCount++] = item;
         }
       }
-      this.items = this.items.filter((item) => !item.caught);
+      this.items.length = activeItemCount;
       if (this.timeLeft <= 0 && this.stateManager.is(GAME_STATE.PLAYING)) {
         this.timeLeft = 0;
         this.updateHud();
@@ -2862,6 +2932,7 @@
 
     spawnItem() {
       const level = this.currentLevel();
+      if (this.items.length >= 12) return;
       const hazardChance = Math.min(.44, level.hazardChance + this.elapsed * .002);
       if (Math.random() >= hazardChance) return;
       const margin = Math.min(90, this.width * .12);
@@ -2884,7 +2955,9 @@
     }
 
     burst(x, y, color, count) {
-      for (let i = 0; i < count; i += 1) {
+      const available = Math.max(0, this.maxParticles - this.particles.length);
+      const burstCount = Math.min(count, available);
+      for (let i = 0; i < burstCount; i += 1) {
         const angle = Math.random() * TAU;
         const speed = 28 + Math.random() * 105;
         this.particles.push({
