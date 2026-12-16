@@ -357,14 +357,11 @@
       this.audioEffects = null;
       this.audioAmbience = null;
       this.audioMusic = null;
-      this.audioMusic = null;
       this.soundMuted = false;
       this.soundEffectsVolume = Number(this.ui.soundVolume.value);
       this.ambienceVolume = Number(this.ui.ambienceVolume.value);
       this.musicVolume = Number(this.ui.musicVolume.value);
       this.hintsEnabled = this.ui.hintsEnabled.checked;
-      this.hintCount = 0;
-      this.hintVisible = false;
       this.waterDripClock = 0;
       this.soundSequence = 0;
       this.valveNotice = "";
@@ -434,6 +431,8 @@
           this.keys.clear();
           this.stopPointerDrain();
           this.pause();
+        } else {
+          requestAnimationFrame(this.frame);
         }
       });
       window.addEventListener("keydown", (event) => {
@@ -772,17 +771,10 @@
 
     recordLevelCompletion() {
       const elapsed = Math.max(0, this.currentLevel().duration - this.timeLeft);
-      const entry = {
-        completedAt: Date.now(),
-        elapsed,
-        lives: this.lives,
-        hints: this.hintCount,
-        optionalChallenge: this.optionalChallengeComplete
-      };
       const existing = this.levelStats[this.levelIndex] || { completions: 0, bestTime: Infinity, bestLives: 0 };
       const next = {
         completions: (existing.completions || 0) + 1,
-        bestTime: Math.min(existing.bestTime || Infinity, elapsed),
+        bestTime: Math.min(Number.isFinite(existing.bestTime) ? existing.bestTime : Infinity, elapsed),
         bestLives: Math.max(existing.bestLives || 0, this.lives)
       };
       this.levelStats[this.levelIndex] = next;
@@ -939,6 +931,8 @@
       this.elapsed = 0;
       this.items = [];
       this.thermalCracks = [];
+      this.hintCount = 0;
+      this.hideHint();
       this.hiddenMechanisms = [];
       this.hiddenMechanismActive = false;
       if (level.hiddenMechanism) {
@@ -1348,11 +1342,7 @@
     }
 
     frame(timestamp) {
-      if (!this.visible) {
-        this.lastFrame = 0;
-        requestAnimationFrame(this.frame);
-        return;
-      }
+      if (!this.visible) return;
       if (this.width !== window.innerWidth || this.height !== window.innerHeight) {
         this.resize();
       }
