@@ -2757,6 +2757,14 @@
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
+      const sideLight = ctx.createLinearGradient(0, 0, w, 0);
+      sideLight.addColorStop(0, "rgba(199, 119, 69, .10)");
+      sideLight.addColorStop(.28, "rgba(199, 119, 69, 0)");
+      sideLight.addColorStop(.72, "rgba(199, 119, 69, 0)");
+      sideLight.addColorStop(1, "rgba(199, 119, 69, .10)");
+      ctx.fillStyle = sideLight;
+      ctx.fillRect(0, 0, w, h);
+
       const archWidth = Math.min(w * .86, 900);
       const archHeight = Math.min(h * .74, 650);
       const archX = (w - archWidth) / 2;
@@ -2784,6 +2792,7 @@
       this.drawPlatformPottery(time);
       this.drawHiddenMechanisms(time);
       this.drawSiphonMechanism(time);
+      this.drawSteamEffects(time);
 
       const vignette = ctx.createRadialGradient(w / 2, h * .48, Math.min(w, h) * .17, w / 2, h * .48, Math.max(w, h) * .76);
       vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
@@ -2837,6 +2846,10 @@
       const ctx = this.ctx;
       for (const platform of this.environment.platforms) {
         const { x, y, width, height } = platform;
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, .55)";
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 7;
         const stone = ctx.createLinearGradient(0, y, 0, y + height + 12);
         stone.addColorStop(0, "#987553");
         stone.addColorStop(.18, "#694d38");
@@ -2862,6 +2875,19 @@
         ctx.moveTo(x + 9, y + height - 4);
         ctx.lineTo(x + width - 9, y + height - 4);
         ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = .42;
+        ctx.strokeStyle = "#c09a70";
+        ctx.lineWidth = 1;
+        for (let groove = x + width * .18; groove < x + width - 12; groove += Math.max(24, width / 5)) {
+          ctx.beginPath();
+          ctx.moveTo(groove, y + 5);
+          ctx.quadraticCurveTo(groove + 5, y + 8, groove + 10, y + 4);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     }
 
@@ -3121,6 +3147,22 @@
         ctx.closePath();
         ctx.fill();
       }
+
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      const emberCount = 18;
+      for (let ember = 0; ember < emberCount; ember += 1) {
+        const seed = ember * 1.618 + flickerTime * (.35 + ember % 4 * .06);
+        const ex = innerX + innerWidth * ((ember * 37 % 100) / 100);
+        const rise = (seed % 1) * innerHeight * .82;
+        const ey = bottom - rise;
+        const alpha = this.reduceMotion ? .2 : (1 - rise / (innerHeight * .82)) * (.35 + (ember % 3) * .12);
+        ctx.fillStyle = `rgba(255, 180, 91, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(ex + Math.sin(seed * 3.1) * 5, ey, .6 + ember % 2 * .5, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
       ctx.restore();
 
       ctx.strokeStyle = "rgba(235, 190, 134, .52)";
@@ -3251,6 +3293,47 @@
         ctx.beginPath();
         ctx.arc(valve.x, valve.y, 19 + (this.reduceMotion ? 0 : Math.sin(time * 3.2) * 2), 0, TAU);
         ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    drawSteamEffects(time) {
+      const ctx = this.ctx;
+      const siphon = this.environment.siphon;
+      if (!siphon) return;
+      const animate = this.stateManager.is(GAME_STATE.PLAYING) && !this.reduceMotion;
+      const sources = [];
+      if (this.valveOpen || this.valve2Open) {
+        sources.push({ x: siphon.source.x, y: siphon.source.y - 8, strength: 1 });
+      }
+      if (this.isWaterBalanced()) {
+        sources.push({ x: siphon.vessel.x, y: siphon.vessel.y - siphon.vessel.height, strength: .6 });
+      }
+      if (sources.length === 0) return;
+
+      ctx.save();
+      ctx.lineCap = "round";
+      for (const source of sources) {
+        for (let wisp = 0; wisp < 4; wisp += 1) {
+          const phase = animate ? time * (.28 + wisp * .025) + wisp * 1.7 : wisp * 1.7;
+          const rise = 18 + (phase * 13 + wisp * 8) % 38;
+          const sx = source.x + (wisp - 1.5) * 5;
+          const xOffset = Math.sin(phase * 2.1 + wisp) * (5 + wisp);
+          ctx.globalAlpha = .12 * source.strength * (1 - rise / 70);
+          ctx.strokeStyle = "#d7eee6";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, source.y);
+          ctx.bezierCurveTo(
+            sx + xOffset * .5,
+            source.y - rise * .32,
+            sx - xOffset,
+            source.y - rise * .68,
+            sx + xOffset * .7,
+            source.y - rise
+          );
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }
@@ -3623,7 +3706,9 @@
       ctx.beginPath();
       ctx.rect(x - 2, y - 2, width + 4, height + 12);
       ctx.clip();
-      ctx.strokeStyle = "rgba(196, 137, 83, .075)";
+      ctx.fillStyle = "rgba(151, 105, 68, .035)";
+      ctx.fillRect(x, y, width, height);
+      ctx.strokeStyle = "rgba(220, 163, 103, .105)";
       ctx.lineWidth = 1;
       for (let row = 0; row <= rows; row += 1) {
         const yy = y + row * rowHeight;
@@ -3638,7 +3723,24 @@
           ctx.moveTo(xx, yy);
           ctx.lineTo(xx, yy + rowHeight);
           ctx.stroke();
+          const brickShade = ctx.createLinearGradient(xx, yy, xx + width * .19, yy + rowHeight);
+          brickShade.addColorStop(0, "rgba(255, 219, 163, .018)");
+          brickShade.addColorStop(.5, "rgba(255, 219, 163, 0)");
+          brickShade.addColorStop(1, "rgba(43, 25, 18, .11)");
+          ctx.fillStyle = brickShade;
+          ctx.fillRect(xx + 2, yy + 2, width * .19 - 4, rowHeight - 4);
         }
+      }
+      ctx.strokeStyle = "rgba(232, 168, 105, .09)";
+      ctx.lineWidth = 1;
+      for (let crack = 0; crack < 5; crack += 1) {
+        const cx = x + width * (.12 + crack * .19);
+        const cy = y + height * (.16 + (crack % 3) * .21);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - 4, cy + 12);
+        ctx.lineTo(cx + 3, cy + 23);
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -3715,11 +3817,12 @@
       const ctx = this.ctx;
       const y = this.environment.groundY;
       const floor = ctx.createLinearGradient(0, y, 0, h);
-      floor.addColorStop(0, "rgba(144, 83, 48, .12)");
-      floor.addColorStop(1, "rgba(12, 10, 9, .9)");
+      floor.addColorStop(0, "rgba(170, 107, 63, .20)");
+      floor.addColorStop(.28, "rgba(82, 55, 40, .34)");
+      floor.addColorStop(1, "rgba(12, 10, 9, .96)");
       ctx.fillStyle = floor;
       ctx.fillRect(0, y, this.width, h - y);
-      ctx.strokeStyle = "rgba(212, 157, 101, .42)";
+      ctx.strokeStyle = "rgba(226, 170, 112, .55)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(0, y);
@@ -3732,6 +3835,12 @@
         ctx.lineTo(x - 24, h);
         ctx.stroke();
       }
+      const reflection = ctx.createRadialGradient(this.width / 2, y + 18, 4, this.width / 2, y + 18, this.width * .24);
+      reflection.addColorStop(0, "rgba(241, 123, 59, .16)");
+      reflection.addColorStop(.55, "rgba(151, 72, 36, .07)");
+      reflection.addColorStop(1, "rgba(151, 72, 36, 0)");
+      ctx.fillStyle = reflection;
+      ctx.fillRect(this.width * .26, y, this.width * .48, h - y);
     }
 
     drawItems() {
@@ -3803,7 +3912,8 @@
       ctx.globalAlpha = player.invulnerable > 0 && Math.floor(player.invulnerable * 12) % 2 === 0 ? .42 : 1;
       ctx.translate(centerX, player.y + bob);
       if (walking) ctx.rotate(step * .035);
-      ctx.scale(player.facing, 1);
+      const breath = this.reduceMotion ? 0 : Math.sin(player.animationTime * .65) * .012;
+      ctx.scale(player.facing * (1 + breath), 1 - Math.abs(breath));
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
 
@@ -3865,6 +3975,12 @@
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(255, 210, 158, .48)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-6, 26);
+      ctx.quadraticCurveTo(0, 29, 7, 25);
+      ctx.stroke();
       ctx.strokeStyle = "rgba(236, 183, 128, .75)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
