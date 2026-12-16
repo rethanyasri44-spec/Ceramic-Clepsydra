@@ -9,8 +9,23 @@
   const BLOCK_SNAP_GAP = 22;
   const BLOCK_PAIR_TOLERANCE = 4;
   const BRIDGE_FORM_DURATION = .45;
-  const CRACK_WARNING_DURATION = 1.6;
-  const CRACK_ACTIVE_DURATION = 2.0;
+  const CRACK_WARNING_DURATION = 2.2;
+  const CRACK_ACTIVE_DURATION = 2.4;
+  const CRACK_SCORCH_DURATION = 1.8;
+  const CRACK_SCORCH_THRESHOLD = .55;
+  const THERMAL_CRACK_PATTERNS = Object.freeze([
+    { name: "LINE", segments: [{ offset: 0, scale: 1 }] },
+    { name: "FORK", segments: [
+      { offset: 0, scale: .32 },
+      { offset: -.34, scale: .28 },
+      { offset: .34, scale: .28 }
+    ] },
+    { name: "SPLIT", segments: [
+      { offset: -.25, scale: .34 },
+      { offset: .25, scale: .34 }
+    ] }
+  ]);
+  const THERMAL_CRACK_LANES = [.12, .31, .5, .69, .88];
   const BLOCK_KEY_SPEED = 240;
   const POLARITY = Object.freeze({
     POSITIVE: "positive",
@@ -1196,9 +1211,12 @@
             : "WRONG BLOCKS · MATCH THE NUMBERED PAIR";
         tone = "error";
       } else {
-        const warningCrack = this.thermalCracks.find((c) => c.state === "warning");
-        if (warningCrack && !this.isNearSiphonValve() && !this.valveOpen) {
-          this.ui.status.textContent = `⚠ THERMAL CRACK SURGE IN ${Math.max(0, warningCrack.timer).toFixed(1)}s`;
+        const warningCrack = this.thermalCracks
+          .filter((crack) => crack.state === "warning")
+          .sort((a, b) => a.timer - b.timer)[0];
+        if (warningCrack) {
+          const pattern = THERMAL_CRACK_PATTERNS[warningCrack.patternIndex];
+          this.ui.status.textContent = `⚠ ${pattern.name} CRACK IN ${Math.max(0, warningCrack.timer).toFixed(1)}s · MOVE EXPOSED BLOCKS`;
           tone = "error";
         } else if (this.isNearSiphonValve()) {
         this.ui.status.textContent = this.valveOpen
@@ -1248,10 +1266,16 @@
         player.jumpBuffer = 0;
       }
 
-      const stableBridges = this.bridges.filter((b) => b.stable && b.progress >= .85);
+      const stableBridges = this.bridges.filter((b) => {
+        const a = this.blocks.find((block) => block.id === b.aId);
+        const other = this.blocks.find((block) => block.id === b.bId);
+        return b.stable && b.progress >= .85 && a && other &&
+          a.scorchTime <= 0 && other.scorchTime <= 0;
+      });
+      const solidBlocks = this.blocks.filter((block) => block.scorchTime <= 0);
       const previousX = player.x;
       player.x += player.vx * dt;
-      for (const solid of [...this.environment.platforms, ...this.blocks, ...stableBridges]) {
+      for (const solid of [...this.environment.platforms, ...solidBlocks, ...stableBridges]) {
         const isBlock = Boolean(solid.polarity);
         const yPad = isBlock ? 2 : 0;
         const overlapsY = player.y < solid.y + solid.height - yPad && player.y + player.height > solid.y + yPad;
@@ -1274,7 +1298,7 @@
 
       if (player.vy >= 0) {
         let landing = null;
-        for (const solid of [...this.environment.platforms, ...this.blocks, ...stableBridges]) {
+        for (const solid of [...this.environment.platforms, ...solidBlocks, ...stableBridges]) {
           const overlapsX = player.x + player.width > solid.x + 2 && player.x < solid.x + solid.width - 2;
           const crossedTop = previousBottom <= solid.y + 4 && player.y + player.height >= solid.y;
           if (overlapsX && crossedTop && (!landing || solid.y < landing.y)) landing = solid;
@@ -1322,7 +1346,9 @@
           vy: 0,
           grounded: true,
           pairedWithId: null,
-          pairError: false
+          pairError: false,
+          heatExposure: 0,
+          scorchTime: 0
         });
       };
 
@@ -1803,6 +1829,7 @@
           const a = this.blocks[i];
           const b = this.blocks[j];
           if (a.id === this.draggingBlockId || b.id === this.draggingBlockId) continue;
+          if (a.scorchTime > 0 || b.scorchTime > 0) continue;
           if (a.polarity !== b.polarity) {
             const geom = this.getConnectionGeometry(a, b, BLOCK_PAIR_TOLERANCE);
             if (!geom) continue;
@@ -3186,55 +3213,129 @@
         this.thermalCracks = [];
         return;
       }
-      const crackWidth = Math.min(82, Math.max(54, this.width * .07));
-      const positions = [this.width * .31 - crackWidth / 2, this.width * .69 - crackWidth / 2];
-      this.thermalCracks = positions.map((x, idx) => ({
-        id: idx + 1,
-        x: this.clamp(x, this.environment.left + 20, this.environment.right - crackWidth - 20),
-        width: crackWidth,
+      this.thermalCracks = Array.from({ length: 3 }, (_, index) => ({
+        id: index + 1,
+        laneIndex: index * 2,
+        patternIndex: index,
         state: "dormant",
-        timer: 1.2 + idx * 1.4,
-        dormantDuration: 2.6 + idx * .5
+        timer: .8 + index * 1.2,
+        hitPlayer: false
       }));
+    }
+
+    getThermalDifficulty() {
+      return this.clamp(this.elapsed / Math.max(1, this.currentLevel().duration * .82), 0, 1);
+    }
+
+    getThermalCrackSpread(crack) {
+      if (crack.state === "warning") {
+        return .2 + .3 * (1 - this.clamp(crack.timer / crack.warningDuration, 0, 1));
+      }
+      if (crack.state === "active") {
+        return .5 + .5 * (1 - this.clamp(crack.timer / crack.activeDuration, 0, 1));
+      }
+      return 0;
+    }
+
+    getThermalCrackSegments(crack, spread) {
+      if (spread <= 0) return [];
+      const worldWidth = this.environment.right - this.environment.left;
+      const difficulty = this.getThermalDifficulty();
+      const envelopeWidth = Math.min(
+        worldWidth * .3,
+        Math.max(36, worldWidth * (.14 + difficulty * .14) * spread)
+      );
+      const lane = THERMAL_CRACK_LANES[crack.laneIndex];
+      const center = this.clamp(
+        this.environment.left + worldWidth * lane,
+        this.environment.left + envelopeWidth / 2,
+        this.environment.right - envelopeWidth / 2
+      );
+      const pattern = THERMAL_CRACK_PATTERNS[crack.patternIndex];
+      return pattern.segments.map(({ offset, scale }) => {
+        const width = envelopeWidth * scale;
+        const x = center + envelopeWidth * offset - width / 2;
+        const left = this.clamp(x, this.environment.left, this.environment.right);
+        const right = this.clamp(x + width, this.environment.left, this.environment.right);
+        return { x: left, width: right - left };
+      }).filter((segment) => segment.width > 0);
+    }
+
+    getThermalCrackHeight(spread) {
+      return 30 + (110 + 190 * this.getThermalDifficulty()) * spread;
+    }
+
+    isBlockInThermalPreview(block) {
+      return this.thermalCracks.some((crack) => {
+        if (crack.state !== "warning") return false;
+        const hotTop = this.environment.groundY - this.getThermalCrackHeight(1);
+        return this.getThermalCrackSegments(crack, 1).some((segment) =>
+          block.x + block.width > segment.x &&
+          block.x < segment.x + segment.width &&
+          block.y + block.height > hotTop &&
+          block.y < this.environment.groundY
+        );
+      });
     }
 
     updateThermalCracks(dt) {
       if (this.thermalCracks.length === 0) return;
       const groundY = this.environment.groundY;
       const player = this.player;
+      const difficulty = this.getThermalDifficulty();
 
       for (const crack of this.thermalCracks) {
         crack.timer -= dt;
         if (crack.timer <= 0) {
           if (crack.state === "dormant") {
             crack.state = "warning";
-            crack.timer = CRACK_WARNING_DURATION;
-            this.burst(crack.x + crack.width / 2, groundY - 4, "#f2a25a", 6);
+            crack.warningDuration = CRACK_WARNING_DURATION - difficulty * .8;
+            crack.timer = crack.warningDuration;
+            this.playGateTone("tick");
+            const centerX = this.environment.left + (this.environment.right - this.environment.left) *
+              THERMAL_CRACK_LANES[crack.laneIndex];
+            this.burst(centerX, groundY - 4, "#f2a25a", 6);
           } else if (crack.state === "warning") {
             crack.state = "active";
-            crack.timer = CRACK_ACTIVE_DURATION;
-            this.burst(crack.x + crack.width / 2, groundY - 6, "#ff7847", 12);
+            crack.activeDuration = CRACK_ACTIVE_DURATION + difficulty * .8;
+            crack.timer = crack.activeDuration;
+            crack.hitPlayer = false;
+            this.playGateTone("close");
+            this.burst(this.environment.left + (this.environment.right - this.environment.left) *
+              THERMAL_CRACK_LANES[crack.laneIndex], groundY - 6, "#ff7847", 12);
           } else {
             crack.state = "dormant";
-            crack.timer = crack.dormantDuration;
+            crack.patternIndex = (crack.patternIndex + 1) % THERMAL_CRACK_PATTERNS.length;
+            crack.laneIndex = (crack.laneIndex + crack.id + 1) % THERMAL_CRACK_LANES.length;
+            crack.timer = Math.max(1.7, 3.8 - difficulty * 1.9);
           }
         }
 
-        if (crack.state === "active") {
-          const overlapsX = player.x + player.width > crack.x + 6 && player.x < crack.x + crack.width - 6;
-          const onFloor = player.y + player.height >= groundY - 6;
-          if (overlapsX && onFloor && player.invulnerable <= 0) {
+        if (crack.state === "active" && !crack.hitPlayer) {
+          const spread = this.getThermalCrackSpread(crack);
+          const segments = this.getThermalCrackSegments(crack, spread);
+          const hotTop = groundY - this.getThermalCrackHeight(spread);
+          const overlapsHeat = segments.some((segment) =>
+            player.x + player.width > segment.x &&
+            player.x < segment.x + segment.width &&
+            player.y + player.height > hotTop &&
+            player.y < groundY
+          );
+          if (overlapsHeat && player.invulnerable <= 0) {
+            crack.hitPlayer = true;
             this.lives -= 1;
             this.flash = 1;
             player.invulnerable = 1.15;
-            player.vy = -340;
-            player.vx = (player.x + player.width / 2 < crack.x + crack.width / 2) ? -180 : 180;
+            player.vy = -420;
+            player.vx = player.x + player.width / 2 <
+              this.environment.left + (this.environment.right - this.environment.left) *
+              THERMAL_CRACK_LANES[crack.laneIndex] ? -200 : 200;
             player.grounded = false;
             player.coyoteTime = 0;
-            this.valveNotice = "BURNED BY ACTIVE THERMAL CRACK!";
+            this.valveNotice = `BURNED BY ${THERMAL_CRACK_PATTERNS[crack.patternIndex].name} CRACK!`;
             this.noticeTone = "error";
             this.valveNoticeTime = 1.8;
-            this.burst(player.x + player.width / 2, groundY - 6, "#ff683b", 16);
+            this.burst(player.x + player.width / 2, player.y + player.height, "#ff683b", 16);
             this.updateHud();
             if (this.lives <= 0) {
               this.stateManager.transition(GAME_STATE.GAME_OVER);
@@ -3243,6 +3344,40 @@
           }
         }
       }
+
+      let puzzleChanged = false;
+      const activeCracks = this.thermalCracks.filter((crack) => crack.state === "active");
+      for (const block of this.blocks) {
+        const wasScorched = block.scorchTime > 0;
+        block.scorchTime = Math.max(0, block.scorchTime - dt);
+        const exposed = activeCracks.some((crack) => {
+          const spread = this.getThermalCrackSpread(crack);
+          const hotTop = groundY - this.getThermalCrackHeight(spread);
+          return this.getThermalCrackSegments(crack, spread).some((segment) =>
+            block.x + block.width > segment.x &&
+            block.x < segment.x + segment.width &&
+            block.y + block.height > hotTop &&
+            block.y < groundY
+          );
+        });
+        if (exposed && block.scorchTime <= 0) {
+          block.heatExposure += dt;
+          if (block.heatExposure >= CRACK_SCORCH_THRESHOLD) {
+            block.heatExposure = 0;
+            block.scorchTime = CRACK_SCORCH_DURATION;
+            puzzleChanged = true;
+            this.valveNotice = `BLOCK #${block.id} OVERHEATED · MOVE IT CLEAR OF THE CRACK`;
+            this.noticeTone = "error";
+            this.valveNoticeTime = 1.8;
+            this.playGateTone("close");
+            this.burst(block.x + block.width / 2, block.y + block.height / 2, "#ff7847", 10);
+          }
+        } else {
+          block.heatExposure = Math.max(0, block.heatExposure - dt * 1.5);
+        }
+        if (wasScorched && block.scorchTime === 0) puzzleChanged = true;
+      }
+      if (puzzleChanged) this.evaluatePolarityConnections(false);
     }
 
     drawThermalCracks(time) {
@@ -3250,60 +3385,126 @@
       const ctx = this.ctx;
       const y = this.environment.groundY;
       const anim = this.reduceMotion ? 0 : time;
-
-      for (const crack of this.thermalCracks) {
-        const { x, width, state, timer } = crack;
-        const cx = x + width / 2;
+      const visibleCracks = this.thermalCracks.filter((crack) =>
+        crack.state === "warning" || crack.state === "active"
+      );
+      const dangerSegments = [];
+      for (const crack of visibleCracks) {
+        const spread = this.getThermalCrackSpread(crack);
+        const segments = this.getThermalCrackSegments(crack, spread);
+        const previewSegments = crack.state === "warning"
+          ? this.getThermalCrackSegments(crack, 1)
+          : segments;
+        dangerSegments.push(...previewSegments);
+        const heatHeight = this.getThermalCrackHeight(spread);
+        const hotTop = y - heatHeight;
+        const previewTop = y - this.getThermalCrackHeight(1);
+        const pattern = THERMAL_CRACK_PATTERNS[crack.patternIndex];
+        const cx = this.environment.left + (this.environment.right - this.environment.left) *
+          THERMAL_CRACK_LANES[crack.laneIndex];
         ctx.save();
 
-        if (state === "warning" || state === "active") {
-          const intensity = state === "active" ? .68 + Math.sin(anim * 12) * .16 : .28 + Math.sin(anim * 8) * .15;
-          const glow = ctx.createRadialGradient(cx, y, 4, cx, y, width * .75);
-          glow.addColorStop(0, state === "active" ? `rgba(255, 110, 54, ${intensity})` : `rgba(245, 174, 79, ${intensity})`);
-          glow.addColorStop(1, "rgba(255, 90, 40, 0)");
-          ctx.fillStyle = glow;
-          ctx.fillRect(x - 18, y - 34, width + 36, 42);
+        for (const segment of segments) {
+          const gradient = ctx.createLinearGradient(0, hotTop, 0, y);
+          if (crack.state === "active") {
+            const intensity = .18 + Math.sin(anim * 11 + crack.id) * .04;
+            gradient.addColorStop(0, `rgba(255, 124, 56, ${intensity})`);
+            gradient.addColorStop(1, "rgba(255, 77, 42, .76)");
+            ctx.fillStyle = gradient;
+            ctx.fillRect(segment.x, hotTop, segment.width, heatHeight);
+          } else {
+            gradient.addColorStop(0, "rgba(249, 183, 87, .04)");
+            gradient.addColorStop(1, "rgba(249, 145, 58, .22)");
+            ctx.fillStyle = gradient;
+            ctx.fillRect(segment.x, hotTop, segment.width, heatHeight);
+          }
+
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = crack.state === "active" ? "#ffb08a" : "#ffd27a";
+          ctx.lineWidth = crack.state === "active" ? 3 : 2;
+          ctx.beginPath();
+          ctx.moveTo(segment.x, y + 1);
+          ctx.lineTo(segment.x + segment.width * .28, y + 5);
+          ctx.lineTo(segment.x + segment.width * .52, y - 1);
+          ctx.lineTo(segment.x + segment.width * .74, y + 5);
+          ctx.lineTo(segment.x + segment.width, y + 1);
+          ctx.stroke();
+
+          if (crack.state === "active") {
+            const flameCount = Math.max(2, Math.floor(segment.width / 28));
+            for (let flame = 0; flame < flameCount; flame += 1) {
+              const fx = segment.x + segment.width * ((flame + .5) / flameCount);
+              const fh = 12 + (this.reduceMotion ? 0 : Math.sin(anim * 15 + flame) * 5);
+              ctx.fillStyle = "rgba(255, 154, 68, .84)";
+              ctx.beginPath();
+              ctx.moveTo(fx - 4, y + 1);
+              ctx.lineTo(fx, y - fh);
+              ctx.lineTo(fx + 4, y + 1);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
         }
 
-        // Jagged fissure line on the kiln floor
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.strokeStyle = state === "active" ? "#ffbfa3" : state === "warning" ? "#ffd27a" : "rgba(182, 102, 58, .55)";
-        ctx.lineWidth = state === "active" ? 3.5 : state === "warning" ? 2.5 : 1.6;
-        ctx.beginPath();
-        ctx.moveTo(x + 4, y + 1);
-        ctx.lineTo(x + width * .28, y + 5);
-        ctx.lineTo(x + width * .52, y - 1);
-        ctx.lineTo(x + width * .74, y + 5);
-        ctx.lineTo(x + width - 4, y + 1);
-        ctx.stroke();
+        if (crack.state === "warning") {
+          ctx.strokeStyle = "rgba(255, 203, 121, .8)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([5, 4]);
+          for (const segment of previewSegments) {
+            ctx.strokeRect(segment.x, previewTop, segment.width, y - previewTop);
+          }
+          ctx.setLineDash([]);
+        }
 
-        if (state === "warning") {
-          const frac = 1 - this.clamp(timer / CRACK_WARNING_DURATION, 0, 1);
+        if (crack.state === "warning") {
+          const frac = 1 - this.clamp(crack.timer / crack.warningDuration, 0, 1);
+          const labelY = Math.max(112, previewTop - 14);
           ctx.fillStyle = "rgba(22, 14, 10, .85)";
-          ctx.fillRect(cx - 24, y - 22, 48, 5);
+          ctx.fillRect(cx - 42, labelY, 84, 5);
           ctx.fillStyle = "#f5b04f";
-          ctx.fillRect(cx - 24, y - 22, 48 * frac, 5);
+          ctx.fillRect(cx - 42, labelY, 84 * frac, 5);
           ctx.font = "8px 'DM Mono', monospace";
           ctx.textAlign = "center";
           ctx.fillStyle = "#ffd88a";
-          ctx.fillText("▲ HEAT SURGE", cx, y - 27);
-        } else if (state === "active") {
-          for (let f = 0; f < 4; f += 1) {
-            const fx = x + width * (.18 + f * .21);
-            const fh = 14 + (this.reduceMotion ? 0 : Math.sin(anim * 16 + f * 2) * 5);
-            ctx.fillStyle = "rgba(255, 128, 58, .86)";
-            ctx.beginPath();
-            ctx.moveTo(fx - 5, y + 1);
-            ctx.lineTo(fx, y - fh);
-            ctx.lineTo(fx + 5, y + 1);
-            ctx.closePath();
-            ctx.fill();
-          }
+          ctx.fillText(`${pattern.name} · MOVE BLOCKS`, cx, labelY - 4);
+        } else {
           ctx.font = "8px 'DM Mono', monospace";
           ctx.textAlign = "center";
           ctx.fillStyle = "#ffb89e";
-          ctx.fillText("THERMAL CRACK · ACTIVE", cx, y - 24);
+          ctx.fillText(`${pattern.name} · SPREADING`, cx, Math.max(112, hotTop - 8));
+        }
+        ctx.restore();
+      }
+
+      if (dangerSegments.length > 0) {
+        const sorted = dangerSegments.sort((a, b) => a.x - b.x);
+        let safeStart = this.environment.left;
+        ctx.save();
+        ctx.setLineDash([3, 5]);
+        ctx.strokeStyle = "rgba(123, 213, 192, .66)";
+        ctx.fillStyle = "rgba(153, 235, 213, .86)";
+        ctx.font = "7px 'DM Mono', monospace";
+        ctx.textAlign = "center";
+        for (const segment of sorted) {
+          if (segment.x - safeStart > 54) {
+            const safeCenter = (safeStart + segment.x) / 2;
+            ctx.beginPath();
+            ctx.moveTo(safeStart + 3, y + 10);
+            ctx.lineTo(segment.x - 3, y + 10);
+            ctx.stroke();
+            if (segment.x - safeStart > 86) ctx.fillText("COOL", safeCenter, y + 21);
+          }
+          safeStart = Math.max(safeStart, segment.x + segment.width);
+        }
+        if (this.environment.right - safeStart > 54) {
+          ctx.beginPath();
+          ctx.moveTo(safeStart + 3, y + 10);
+          ctx.lineTo(this.environment.right - 3, y + 10);
+          ctx.stroke();
+          if (this.environment.right - safeStart > 86) {
+            ctx.fillText("COOL", (safeStart + this.environment.right) / 2, y + 21);
+          }
         }
         ctx.restore();
       }
@@ -3466,6 +3667,7 @@
       const selected = block.id === this.selectedBlockId;
       const hovered = block.id === this.hoveredBlockId;
       const dragging = block.id === this.draggingBlockId;
+      const threatened = this.isBlockInThermalPreview(block);
       const cx = x + width / 2;
       const cy = y + height / 2;
       const pulse = this.reduceMotion ? 0 : Math.sin(time * 4 + block.id) * .12;
@@ -3516,6 +3718,19 @@
         }
       }
       ctx.restore();
+
+      if (threatened || block.heatExposure > 0 || block.scorchTime > 0) {
+        ctx.fillStyle = block.scorchTime > 0
+          ? "rgba(255, 82, 45, .52)"
+          : `rgba(255, 151, 66, ${threatened ? .2 : .18 + block.heatExposure * .35})`;
+        ctx.beginPath();
+        ctx.roundRect(x + 3, y + 3, width - 6, height - 6, 5);
+        ctx.fill();
+        ctx.font = "7px 'DM Mono', monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#fff0d4";
+        ctx.fillText(block.scorchTime > 0 ? "HOT" : threatened ? "MOVE" : "HEATING", cx, y - 5);
+      }
 
       // Recessed center medallion for clear polarity symbol
       ctx.fillStyle = positive ? "rgba(49, 24, 15, .74)" : "rgba(15, 34, 43, .76)";
