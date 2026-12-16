@@ -44,7 +44,10 @@
       showBeginnerGuide: true,
       hasReserveNode: false,
       reserveTargetWater: 0,
-      requiredPairs: 1
+      requiredPairs: 1,
+      requiredBlockConnections: [
+        { a: 1, b: 2, bayIndex: null }
+      ]
     },
     {
       name: "THE BRONZE TEMPERING",
@@ -65,7 +68,13 @@
       extraPlatforms: true,
       thermalCracks: true,
       showBeginnerGuide: false,
-      requiredPairs: 2
+      blockMagnetRange: 48,
+      requiredPairs: 3,
+      requiredBlockConnections: [
+        { a: 1, b: 2, bayIndex: 0 },
+        { a: 3, b: 4, bayIndex: 1 },
+        { a: 5, b: 6, bayIndex: 2 }
+      ]
     }
   ]);
   const ALLOWED_TRANSITIONS = Object.freeze({
@@ -332,21 +341,36 @@
     }
 
     layoutEnvironment() {
-      const shelfWidth = Math.min(142, Math.max(44, this.width * .13));
+      const shelfWidth = Math.min(142, Math.max(this.currentLevel().extraPlatforms ? 64 : 44, this.width * .13));
       const upperY = Math.max(150, Math.min(this.height * .45, this.height - 240));
       const lowerY = Math.max(upperY + 70, Math.min(this.height * .67, this.height - 155));
-      const platforms = [upperY, lowerY].flatMap((y, index) => {
+      const blockSize = this.width < 560 ? 38 : BLOCK_SIZE;
+      const minStageWidth = blockSize * 2 + 22;
+      const sideClearance = shelfWidth + 12;
+      const keepSideShelves = !this.currentLevel().extraPlatforms ||
+        this.width - sideClearance * 2 >= minStageWidth * 3;
+      const platforms = keepSideShelves ? [upperY, lowerY].flatMap((y, index) => {
         const width = shelfWidth * (index === 0 ? .78 : 1);
         return [
           { x: 0, y, width, height: 15, side: "left" },
           { x: this.width - width, y, width, height: 15, side: "right" }
         ];
-      });
+      }) : [];
       if (this.currentLevel().extraPlatforms) {
-        platforms.push(
-          { x: this.width * .2, y: this.height * .55, width: this.width * .2, height: 15, side: "center" },
-          { x: this.width * .6, y: this.height * .38, width: this.width * .18, height: 15, side: "center" }
-        );
+        const stageStart = keepSideShelves ? sideClearance : 12;
+        const availableWidth = this.width - stageStart * 2;
+        const stageWidth = Math.min(280, Math.max(minStageWidth, Math.min(this.width * .2, availableWidth / 3)));
+        const stageGap = (availableWidth - stageWidth * 3) / 2;
+        const stageY = [.55, .48, .41];
+        for (let stage = 0; stage < 3; stage += 1) {
+          platforms.push({
+            x: stageStart + stage * (stageWidth + stageGap),
+            y: Math.max(150, this.height * stageY[stage]),
+            width: stageWidth,
+            height: 15,
+            side: "center"
+          });
+        }
       }
       const groundY = this.height - 58;
       const vesselHeight = Math.min(76, Math.max(62, this.height * .085));
@@ -630,10 +654,13 @@
       const pairsDone = this.isPolarityMatched();
       const waterDone = this.gateUnlocking || this.gateOpen || (!this.valveOpen && !this.drainOpen && this.isWaterBalanced());
       const reachedExit = this.stateManager.is(GAME_STATE.LEVEL_COMPLETE);
+      const bridgeRoute = level.requiredBlockConnections.map((connection) =>
+        `#${connection.a}↔#${connection.b}`
+      ).join(" → ");
       this.ui.objectivePairs.dataset.state = pairsDone ? "done" : "active";
       this.ui.objectivePairsText.textContent = pairsDone
-        ? `Polarity blocks paired & bridge stable (${this.pairedCount}/${level.requiredPairs})`
-        : `Pair opposite polarity blocks (+ with −) (${this.pairedCount}/${level.requiredPairs})`;
+        ? `Bridge path complete (${this.pairedCount}/${level.requiredPairs})`
+        : `Build bridge route ${bridgeRoute} (${this.pairedCount}/${level.requiredPairs})`;
       this.ui.objectiveBalance.dataset.state = waterDone ? "done" : "active";
       this.ui.objectiveBalanceText.textContent = waterDone
         ? "Water nodes balanced within target"
@@ -671,9 +698,9 @@
           this.ui.guideCopy.innerHTML = "Water is flowing from Source to Receiver. Press <kbd>E</kbd> again when both meters turn green.";
         }
       } else if (!pairsDone && waterDone) {
-        this.ui.guideCopy.innerHTML = "Water balanced! Now drag or move a <kbd>−</kbd> block next to a <kbd>+</kbd> block to form a stable bridge.";
+        this.ui.guideCopy.innerHTML = "Water balanced! Move block <kbd>#1</kbd> (+) beside block <kbd>#2</kbd> (−) to form the bridge.";
       } else if (!pairsDone) {
-        this.ui.guideCopy.innerHTML = "Pair a <kbd>+</kbd> block with a <kbd>−</kbd> block to form a stable bridge, then balance water at the <b>Bronze Valve</b>.";
+        this.ui.guideCopy.innerHTML = "Move block <kbd>#1</kbd> (+) beside block <kbd>#2</kbd> (−) to form the bridge, then balance water at the <b>Bronze Valve</b>.";
       } else if (this.isOverTransferred()) {
         this.ui.guideCopy.innerHTML = "Too much water transferred. Stand by the Bronze Valve and hold <kbd>Q</kbd> to return water.";
       } else if (this.isNearSiphonValve()) {
@@ -886,7 +913,12 @@
     }
 
     isPolarityMatched() {
-      return this.pairedCount >= this.currentLevel().requiredPairs;
+      return this.currentLevel().requiredBlockConnections.every((requirement) =>
+        this.blockConnections.some((connection) =>
+          (connection.aId === requirement.a && connection.bId === requirement.b) ||
+          (connection.aId === requirement.b && connection.bId === requirement.a)
+        )
+      );
     }
 
     isPuzzleReady() {
@@ -1156,7 +1188,12 @@
         this.ui.status.textContent = "PUZZLE VERIFIED · EXIT GATE OPENING";
         tone = "valid";
       } else if (this.invalidPairLinks.length > 0) {
-        this.ui.status.textContent = "INVALID PAIR · SAME POLARITY CANNOT FORM A STABLE BRIDGE";
+        const invalid = this.invalidPairLinks[0];
+        this.ui.status.textContent = invalid.reason === "same-polarity"
+          ? "INVALID LINK · SAME POLARITY CANNOT FORM A BRIDGE"
+          : invalid.reason === "wrong-zone"
+            ? "RIGHT PAIR · WRONG BAY · PLACE IT IN ITS MARKED ZONE"
+            : "WRONG BLOCKS · MATCH THE NUMBERED PAIR";
         tone = "error";
       } else {
         const warningCrack = this.thermalCracks.find((c) => c.state === "warning");
@@ -1172,14 +1209,13 @@
           : this.isOverTransferred() ? "HOLD Q TO RETURN WATER TO SOURCE"
             : "PRESS E TO TRANSFER WATER TO RECEIVER";
       } else if (selected && !this.valveOpen) {
-        const sign = selected.polarity === POLARITY.POSITIVE ? "+" : "−";
-        this.ui.status.textContent = `${selected.polarity.toUpperCase()} (${sign}) BLOCK SELECTED · DRAG OR IJKL / SHIFT+ARROWS · X DESELECT`;
+        this.ui.status.textContent = this.getBlockSelectionPrompt(selected);
       } else if (this.valveOpen) {
         this.ui.status.textContent = this.isWaterBalanced()
           ? `IN TARGET (${Math.floor(this.water)}%) · RETURN TO VALVE & PRESS E`
           : `SIPHON OPEN · RECEIVER ${Math.floor(this.water)}%`;
       } else if (!this.isPolarityMatched() && this.isWaterBalanced()) {
-        this.ui.status.textContent = `PAIR OPPOSITE POLARITY BLOCKS (${this.pairedCount}/${this.currentLevel().requiredPairs}) TO OPEN GATE`;
+        this.ui.status.textContent = `BUILD THE NUMBERED BRIDGE ROUTE (${this.pairedCount}/${this.currentLevel().requiredPairs}) TO OPEN GATE`;
       } else {
         this.ui.status.textContent = "WALK RIGHT TO THE BRONZE VALVE";
       }
@@ -1295,20 +1331,78 @@
         const shelfY = leftShelf ? leftShelf.y - size : groundY - size * 2 - 40;
         addBlock(POLARITY.POSITIVE, this.environment.left + 12, groundY - size);
         addBlock(POLARITY.NEGATIVE, shelfX, shelfY);
-        if (this.width >= 900) {
-          addBlock(POLARITY.POSITIVE, this.environment.left + 12 + size + 76, groundY - size);
-        }
       } else {
-        const centerPlatforms = this.environment.platforms.filter((p) => p.side === "center");
-        const p1 = centerPlatforms[0];
-        const p2 = centerPlatforms[1];
-        addBlock(POLARITY.POSITIVE, p1 ? p1.x + p1.width * .25 : this.width * .25, (p1 ? p1.y : groundY) - size);
-        addBlock(POLARITY.NEGATIVE, p1 ? p1.x + p1.width * .65 : this.width * .36, (p1 ? p1.y : groundY) - size);
-        addBlock(POLARITY.NEGATIVE, p2 ? p2.x + p2.width * .3 : this.width * .65, (p2 ? p2.y : groundY) - size);
-        addBlock(POLARITY.POSITIVE, this.environment.left + 20, groundY - size);
+        const polarities = [
+          POLARITY.POSITIVE,
+          POLARITY.NEGATIVE,
+          POLARITY.NEGATIVE,
+          POLARITY.POSITIVE,
+          POLARITY.POSITIVE,
+          POLARITY.NEGATIVE
+        ];
+        for (const requirement of this.currentLevel().requiredBlockConnections) {
+          const platform = this.getBridgeBay(requirement.bayIndex);
+          const gap = Math.max(5, Math.min(20, platform.width - size * 2 - 6));
+          addBlock(polarities[requirement.a - 1], platform.x + 3, platform.y - size);
+          addBlock(polarities[requirement.b - 1], platform.x + 3 + size + gap, platform.y - size);
+        }
       }
 
       this.blocks = blocks;
+      this.validateBlockPuzzle();
+    }
+
+    validateBlockPuzzle() {
+      const level = this.currentLevel();
+      const requirements = level.requiredBlockConnections;
+      if (!Array.isArray(requirements) || requirements.length !== level.requiredPairs) {
+        throw new Error(`Invalid polarity puzzle configuration for ${level.name}.`);
+      }
+      const usedBlocks = new Set();
+      for (const requirement of requirements) {
+        const a = this.blocks.find((block) => block.id === requirement.a);
+        const b = this.blocks.find((block) => block.id === requirement.b);
+        if (!a || !b || a.id === b.id || a.polarity === b.polarity ||
+            usedBlocks.has(requirement.a) || usedBlocks.has(requirement.b)) {
+          throw new Error(`Invalid required block pair in ${level.name}.`);
+        }
+        usedBlocks.add(requirement.a);
+        usedBlocks.add(requirement.b);
+        if (requirement.bayIndex !== null) {
+          const platform = this.getBridgeBay(requirement.bayIndex);
+          if (!platform || platform.side !== "center" || platform.width < a.width + b.width) {
+            throw new Error(`Bridge bay cannot fit its required blocks in ${level.name}.`);
+          }
+        }
+      }
+    }
+
+    getRequiredBlockConnection(aId, bId) {
+      return this.currentLevel().requiredBlockConnections.find((connection) =>
+        (connection.a === aId && connection.b === bId) ||
+        (connection.a === bId && connection.b === aId)
+      ) || null;
+    }
+
+    getBridgeBay(bayIndex) {
+      return this.environment.platforms.filter((platform) => platform.side === "center")[bayIndex] || null;
+    }
+
+    getBlockMagnetRange() {
+      return this.currentLevel().blockMagnetRange || BLOCK_MAGNET_RANGE;
+    }
+
+    isPairInsideZone(requirement, a, b, geometry) {
+      if (requirement.bayIndex === null) return true;
+      const platform = this.getBridgeBay(requirement.bayIndex);
+      if (!platform || geometry.orientation !== "horizontal") return false;
+      const tolerance = BLOCK_PAIR_TOLERANCE;
+      const bothOnPlatform = Math.abs(a.y + a.height - platform.y) <= tolerance &&
+        Math.abs(b.y + b.height - platform.y) <= tolerance;
+      const withinPlatform = a.x >= platform.x - 1 && b.x >= platform.x - 1 &&
+        a.x + a.width <= platform.x + platform.width + 1 &&
+        b.x + b.width <= platform.x + platform.width + 1;
+      return bothOnPlatform && withinPlatform;
     }
 
     getCanvasPoint(event) {
@@ -1334,10 +1428,23 @@
       return this.blocks.find((block) => block.id === this.selectedBlockId) || null;
     }
 
+    getBlockSelectionPrompt(block) {
+      const sign = block.polarity === POLARITY.POSITIVE ? "+" : "−";
+      const requirement = this.currentLevel().requiredBlockConnections.find((connection) =>
+        connection.a === block.id || connection.b === block.id
+      );
+      const partnerId = requirement
+        ? requirement.a === block.id ? requirement.b : requirement.a
+        : "—";
+      const bay = requirement && requirement.bayIndex !== null
+        ? ` · PLACE IN BAY ${this.currentLevel().requiredBlockConnections.indexOf(requirement) + 1}`
+        : "";
+      return `BLOCK #${block.id} (${sign}) · PAIR WITH #${partnerId}${bay} · DRAG OR IJKL`;
+    }
+
     announceBlockSelection(block) {
       if (!block) return;
-      const sign = block.polarity === POLARITY.POSITIVE ? "+" : "−";
-      this.valveNotice = `${block.polarity.toUpperCase()} (${sign}) BLOCK SELECTED · DRAG OR IJKL / SHIFT+ARROWS`;
+      this.valveNotice = this.getBlockSelectionPrompt(block);
       this.valveNoticeTime = 1.8;
     }
 
@@ -1501,6 +1608,7 @@
       const kbDirX = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
       const kbDirY = (kbDown ? 1 : 0) - (kbUp ? 1 : 0);
       const keyboardMovingSelected = Boolean(selected && this.draggingBlockId === null && (kbDirX !== 0 || kbDirY !== 0));
+      const magnetRange = this.getBlockMagnetRange();
 
       const magnetLinks = [];
       for (let i = 0; i < this.blocks.length; i += 1) {
@@ -1510,18 +1618,19 @@
           const dx = (b.x + b.width / 2) - (a.x + a.width / 2);
           const dy = (b.y + b.height / 2) - (a.y + a.height / 2);
           const dist = Math.hypot(dx, dy);
-          if (dist <= 0 || dist > BLOCK_MAGNET_RANGE) continue;
+          if (dist <= 0 || dist > magnetRange) continue;
 
           const samePolarity = a.polarity === b.polarity;
-          const strength = 1 - dist / BLOCK_MAGNET_RANGE;
-          magnetLinks.push({ a, b, type: samePolarity ? "repel" : "attract", strength });
+          const attracts = !samePolarity && Boolean(this.getRequiredBlockConnection(a.id, b.id));
+          const strength = 1 - dist / magnetRange;
+          magnetLinks.push({ a, b, type: attracts ? "attract" : "repel", strength });
 
           if (Math.abs(dy) < a.height * 1.15) {
             const sign = dx >= 0 ? 1 : -1;
-            const accel = (samePolarity ? 340 : 280) * strength;
+            const accel = (attracts ? 280 : 340) * strength;
             const aPinned = a.id === this.draggingBlockId || (keyboardMovingSelected && a.id === selected.id);
             const bPinned = b.id === this.draggingBlockId || (keyboardMovingSelected && b.id === selected.id);
-            if (samePolarity) {
+            if (!attracts) {
               if (!aPinned) a.vx -= sign * accel * dt;
               if (!bPinned) b.vx += sign * accel * dt;
             } else {
@@ -1573,6 +1682,7 @@
 
       // Same-polarity pairs must not create stable connections: actively push apart if touching/close
       for (const err of this.invalidPairLinks) {
+        if (err.reason !== "same-polarity") continue;
         const a = this.blocks.find((b) => b.id === err.aId);
         const b = this.blocks.find((b) => b.id === err.bId);
         if (!a || !b) continue;
@@ -1643,9 +1753,11 @@
       let best = null;
       for (const other of this.blocks) {
         if (other.id === block.id || other.polarity === block.polarity) continue;
+        const requirement = this.getRequiredBlockConnection(block.id, other.id);
+        if (!requirement) continue;
         if (other.pairedWithId !== null && other.pairedWithId !== block.id) continue;
         const geom = this.getConnectionGeometry(block, other, BLOCK_SNAP_GAP);
-        if (!geom) continue;
+        if (!geom || !this.isPairInsideZone(requirement, block, other, geom)) continue;
         const score = geom.gap + geom.alignmentError * .5;
         if (!best || score < best.score) best = { other, geom, score };
       }
@@ -1693,13 +1805,33 @@
           if (a.id === this.draggingBlockId || b.id === this.draggingBlockId) continue;
           if (a.polarity !== b.polarity) {
             const geom = this.getConnectionGeometry(a, b, BLOCK_PAIR_TOLERANCE);
-            if (geom) candidates.push({ a, b, geom, score: geom.gap + geom.alignmentError });
+            if (!geom) continue;
+            const requirement = this.getRequiredBlockConnection(a.id, b.id);
+            if (!requirement || !this.isPairInsideZone(requirement, a, b, geom)) {
+              a.pairError = true;
+              b.pairError = true;
+              invalidLinks.push({
+                aId: a.id,
+                bId: b.id,
+                seamX: geom.seamX,
+                seamY: geom.seamY,
+                reason: requirement ? "wrong-zone" : "wrong-pair"
+              });
+              continue;
+            }
+            candidates.push({ a, b, geom, score: geom.gap + geom.alignmentError });
           } else {
             const geom = this.getConnectionGeometry(a, b, 10);
             if (geom) {
               a.pairError = true;
               b.pairError = true;
-              invalidLinks.push({ aId: a.id, bId: b.id, seamX: geom.seamX, seamY: geom.seamY });
+              invalidLinks.push({
+                aId: a.id,
+                bId: b.id,
+                seamX: geom.seamX,
+                seamY: geom.seamY,
+                reason: "same-polarity"
+              });
             }
           }
         }
@@ -1731,18 +1863,26 @@
         const required = this.currentLevel().requiredPairs;
         if (this.pairedCount > prevPairs) {
           const newest = connections[connections.length - 1];
+          const requirement = newest && this.getRequiredBlockConnection(newest.aId, newest.bId);
+          const bay = requirement && requirement.bayIndex !== null
+            ? `BAY ${this.currentLevel().requiredBlockConnections.indexOf(requirement) + 1} · `
+            : "";
           if (newest) this.burst(newest.seamX, newest.seamY, "#91d0a6", 12);
-          this.valveNotice = `VALID PAIR CONNECTED (+ ↔ −) · BRIDGE STABLE (${this.pairedCount}/${required})`;
+          this.valveNotice = `${bay}#${newest.aId} ↔ #${newest.bId} CONNECTED · PATH ${this.pairedCount}/${required}`;
           this.noticeTone = "valid";
           this.valveNoticeTime = 2.0;
         } else if (this.pairedCount < prevPairs) {
-          this.valveNotice = `BRIDGE DISSOLVED · ${this.pairedCount}/${required} PAIRED`;
+          this.valveNotice = `BRIDGE PATH CHANGED · ${this.pairedCount}/${required} BAYS CONNECTED`;
           this.noticeTone = "";
           this.valveNoticeTime = 1.6;
         } else if (invalidLinks.length > 0 && prevErrorCount === 0) {
           const err = invalidLinks[0];
           this.burst(err.seamX, err.seamY, "#eb7256", 10);
-          this.valveNotice = "INVALID PAIR · SAME POLARITY CANNOT FORM A STABLE BRIDGE";
+          this.valveNotice = err.reason === "same-polarity"
+            ? "INVALID LINK · SAME POLARITY CANNOT FORM A BRIDGE"
+            : err.reason === "wrong-zone"
+              ? "RIGHT PAIR · WRONG BAY · PLACE IT IN ITS MARKED ZONE"
+              : "WRONG BLOCKS · MATCH THE NUMBERED PAIR";
           this.noticeTone = "error";
           this.valveNoticeTime = 1.8;
         }
@@ -1754,7 +1894,7 @@
     }
 
     updatePuzzleState() {
-      this.polarityMatched = this.pairedCount >= this.currentLevel().requiredPairs;
+      this.polarityMatched = this.isPolarityMatched();
       this.updateHud();
       if (this.isPuzzleReady()) {
         this.beginGateUnlock();
@@ -2273,6 +2413,7 @@
     drawPlatformPottery(time) {
       const platforms = this.environment.platforms;
       platforms.forEach((platform, index) => {
+        if (platform.side === "center") return;
         const left = platform.side === "left";
         const x = platform.x + platform.width * (left ? .68 : .32);
         this.drawDecorativeVessel(x, platform.y, index % 2 === 0 ? .9 : 1.05, index);
@@ -3170,6 +3311,7 @@
 
     drawBlocks(time) {
       const ctx = this.ctx;
+      this.drawBridgeZones();
       for (const link of this.magnetLinks) {
         const ax = link.a.x + link.a.width / 2;
         const ay = link.a.y + link.a.height / 2;
@@ -3214,6 +3356,59 @@
         ctx.stroke();
         ctx.restore();
       }
+    }
+
+    drawBridgeZones() {
+      const ctx = this.ctx;
+      const requirements = this.currentLevel().requiredBlockConnections;
+      const zones = requirements.map((requirement, index) => ({
+        requirement,
+        index,
+        platform: requirement.bayIndex === null
+          ? null
+          : this.getBridgeBay(requirement.bayIndex),
+        connected: this.blockConnections.some((connection) =>
+          (connection.aId === requirement.a && connection.bId === requirement.b) ||
+          (connection.aId === requirement.b && connection.bId === requirement.a)
+        )
+      })).filter((zone) => zone.platform);
+      if (zones.length === 0) return;
+
+      const blockSize = this.width < 560 ? 38 : BLOCK_SIZE;
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 5]);
+      for (let i = 1; i < zones.length; i += 1) {
+        const previous = zones[i - 1];
+        const current = zones[i];
+        ctx.strokeStyle = previous.connected && current.connected
+          ? "rgba(145, 208, 166, .62)"
+          : "rgba(207, 151, 94, .42)";
+        ctx.beginPath();
+        ctx.moveTo(previous.platform.x + previous.platform.width, previous.platform.y - blockSize / 2);
+        ctx.lineTo(current.platform.x, current.platform.y - blockSize / 2);
+        ctx.stroke();
+      }
+
+      ctx.setLineDash([4, 3]);
+      for (const zone of zones) {
+        const { platform, requirement, index, connected } = zone;
+        const x = platform.x + 3;
+        const y = platform.y - blockSize - 4;
+        const width = platform.width - 6;
+        const height = blockSize + 8;
+        ctx.fillStyle = connected ? "rgba(145, 208, 166, .12)" : "rgba(207, 151, 94, .06)";
+        ctx.fillRect(x, y, width, height);
+        ctx.strokeStyle = connected ? "rgba(145, 208, 166, .88)" : "rgba(220, 174, 116, .76)";
+        ctx.strokeRect(x, y, width, height);
+        ctx.setLineDash([]);
+        ctx.textAlign = "center";
+        ctx.font = "7px 'DM Mono', monospace";
+        ctx.fillStyle = connected ? "#b9ecc8" : "#f0d7b1";
+        ctx.fillText(`BAY ${index + 1} · #${requirement.a} ↔ #${requirement.b}`, platform.x + platform.width / 2, y - 5);
+        ctx.setLineDash([4, 3]);
+      }
+      ctx.restore();
     }
 
     drawBridges(time) {
@@ -3359,6 +3554,15 @@
       ctx.beginPath();
       ctx.roundRect(x, y, width, height, 7);
       ctx.stroke();
+
+      ctx.fillStyle = "rgba(18, 13, 10, .78)";
+      ctx.beginPath();
+      ctx.roundRect(x + 4, y + 4, 13, 12, 3);
+      ctx.fill();
+      ctx.font = "7px 'DM Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff1d4";
+      ctx.fillText(String(block.id), x + 10.5, y + 12.5);
 
       if (selected) {
         const pad = 4 + (dragging ? 1 : pulse * 4);
