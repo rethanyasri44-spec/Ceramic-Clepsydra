@@ -3,6 +3,7 @@
 
   const START_LIVES = 3;
   const GATE_OPEN_DURATION = 1.2;
+  const GATE_CLOSE_DURATION = .55;
   const BLOCK_SIZE = 46;
   const BLOCK_MAGNET_RANGE = 155;
   const BLOCK_SNAP_GAP = 22;
@@ -28,6 +29,7 @@
       name: "THE FIRST FIRING",
       sourceTargetWater: 25,
       targetWater: 75,
+      gateWindow: 12,
       sourceCapacity: 100,
       balanceTolerance: 3,
       flowRate: 3.5,
@@ -49,6 +51,7 @@
       sourceTargetWater: 25,
       targetWater: 40,
       reserveTargetWater: 35,
+      gateWindow: 9,
       hasReserveNode: true,
       sourceCapacity: 100,
       balanceTolerance: 2,
@@ -132,6 +135,8 @@
         waterTargetMarker: document.getElementById("water-target-marker"),
         waterStatus: document.getElementById("water-status"),
         time: document.getElementById("time-count"),
+        gateWindowStat: document.getElementById("gate-window-stat"),
+        gateWindow: document.getElementById("gate-window-count"),
         lives: document.getElementById("lives-count"),
         endEyebrow: document.getElementById("end-eyebrow"),
         endTitle: document.getElementById("end-title"),
@@ -193,7 +198,13 @@
       this.drain2Open = false;
       this.gateUnlocking = false;
       this.gateOpen = false;
+      this.gateClosing = false;
       this.gateAnimationTime = 0;
+      this.gateWindowTimeLeft = 0;
+      this.gateWindowExpired = false;
+      this.gateDisplayedTenths = -1;
+      this.gateLastCountdownSecond = 0;
+      this.audioContext = null;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.noticeTone = "";
@@ -275,7 +286,10 @@
       window.addEventListener("pointerup", (event) => this.handlePointerUp(event));
       window.addEventListener("pointercancel", (event) => this.handlePointerUp(event));
 
-      document.getElementById("start-button").addEventListener("click", () => this.startNewGame());
+      document.getElementById("start-button").addEventListener("click", () => {
+        this.initializeAudio();
+        this.startNewGame();
+      });
       document.getElementById("how-to-button").addEventListener("click", () => this.setMenuView("how-to"));
       document.getElementById("settings-button").addEventListener("click", () => this.setMenuView("settings"));
       document.getElementById("how-to-back-button").addEventListener("click", () => this.setMenuView("main"));
@@ -441,7 +455,12 @@
       this.drain2Open = false;
       this.gateUnlocking = false;
       this.gateOpen = false;
+      this.gateClosing = false;
       this.gateAnimationTime = 0;
+      this.gateWindowTimeLeft = 0;
+      this.gateWindowExpired = false;
+      this.gateDisplayedTenths = -1;
+      this.gateLastCountdownSecond = 0;
       this.valveNotice = "";
       this.valveNoticeTime = 0;
       this.noticeTone = "";
@@ -509,6 +528,7 @@
       this.ui.levelGuide.hidden = state !== GAME_STATE.PLAYING;
       this.ui.guideCard.hidden = !this.currentLevel().showBeginnerGuide;
       this.ui.status.hidden = state !== GAME_STATE.PLAYING;
+      this.ui.gateWindowStat.hidden = !this.gateOpen;
       if (state === GAME_STATE.LEVEL_COMPLETE || state === GAME_STATE.GAME_OVER) this.showResult();
     }
 
@@ -595,6 +615,10 @@
       this.ui.waterMeter.setAttribute("aria-valuenow", String(Math.round(waterPercent)));
       this.ui.waterMeter.setAttribute("aria-valuetext", `${Math.floor(this.water)} percent, ${receiverStatus}`);
       this.ui.time.textContent = String(Math.max(0, Math.ceil(this.timeLeft)));
+      this.ui.gateWindow.textContent = this.gateWindowTimeLeft.toFixed(1);
+      this.ui.gateWindowStat.dataset.state = this.gateWindowTimeLeft <= 3 ? "urgent" : "active";
+      this.ui.gateWindowStat.hidden = !this.gateOpen;
+      this.gateDisplayedTenths = Math.ceil(this.gateWindowTimeLeft * 10);
       this.ui.levelLabel.textContent = `LEVEL ${this.levelIndex + 1} · ${level.name.replace("THE ", "")}`;
       this.ui.lives.textContent = `${this.lives > 0 ? "◆ ".repeat(this.lives).trim() : "—"}${" ◇".repeat(START_LIVES - this.lives)}`;
       this.ui.lives.setAttribute("aria-label", `${this.lives} keeper lives`);
@@ -620,16 +644,20 @@
       this.ui.objectiveExitText.textContent = reachedExit
         ? "Reached the open Ceramic Exit Gate"
         : this.gateOpen
-          ? "Walk into the open Ceramic Exit Gate"
+          ? "Gate window active · reach the Ceramic Exit Gate"
           : this.gateUnlocking
             ? "Ceramic Exit Gate is opening…"
+            : this.gateWindowExpired
+              ? "Gate sealed · change and rebalance the water"
             : "Reach the Ceramic Exit Gate (locked)";
 
       if (!level.showBeginnerGuide) return;
       if (this.gateOpen) {
-        this.ui.guideCopy.innerHTML = "Exit unlocked! Walk to the glowing center <b>Ceramic Gate</b> to complete Level 1.";
+        this.ui.guideCopy.innerHTML = `Gate open for <b>${Math.ceil(this.gateWindowTimeLeft)} seconds</b>! Run to the center <b>Ceramic Gate</b> before it seals.`;
       } else if (this.gateUnlocking) {
         this.ui.guideCopy.innerHTML = "All objectives verified! The center <b>Ceramic Gate</b> is sliding open—head toward the center.";
+      } else if (this.gateWindowExpired) {
+        this.ui.guideCopy.innerHTML = "The gate window has passed. Change the water levels, then rebalance and close every valve to open it again.";
       } else if (this.valveOpen && this.drainOpen) {
         this.ui.guideCopy.innerHTML = this.isWaterBalanced()
           ? "Both nodes are in target! Release <kbd>Q</kbd> now to lock the balance."
@@ -694,7 +722,8 @@
       this.updateThermalCracks(dt);
       if (!this.stateManager.is(GAME_STATE.PLAYING)) return;
       this.updateSiphon(dt);
-      if (this.gateUnlocking) this.updateGate(dt);
+      if (this.gateUnlocking || this.gateClosing) this.updateGate(dt);
+      if (this.gateOpen) this.updateGateWindow(dt);
       if (this.gateOpen && this.isPlayerAtExitGate()) {
         this.completeLevel();
         return;
@@ -753,8 +782,8 @@
     }
 
     toggleSiphonValve() {
-      if (this.gateUnlocking || this.gateOpen) return;
-      if (!this.valveOpen && this.isWaterBalanced()) {
+      if (this.gateUnlocking || this.gateClosing) return;
+      if (!this.gateOpen && !this.gateWindowExpired && !this.valveOpen && this.isWaterBalanced()) {
         this.beginGateUnlock();
         return;
       }
@@ -798,8 +827,8 @@
     }
 
     startSiphonDrain() {
-      if (this.gateUnlocking || this.gateOpen) return;
-      if (!this.valveOpen && this.isPuzzleReady()) {
+      if (this.gateUnlocking || this.gateClosing) return;
+      if (!this.gateOpen && !this.gateWindowExpired && !this.valveOpen && this.isPuzzleReady()) {
         this.beginGateUnlock();
         return;
       }
@@ -869,7 +898,7 @@
 
     toggleValve2() {
       const level = this.currentLevel();
-      if (!level.hasReserveNode || this.gateUnlocking || this.gateOpen) return;
+      if (!level.hasReserveNode || this.gateUnlocking || this.gateClosing) return;
       if (!this.isNearSiphonValve()) {
         this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVES";
         this.valveNoticeTime = 1.6;
@@ -897,7 +926,7 @@
 
     startValve2Drain() {
       const level = this.currentLevel();
-      if (!level.hasReserveNode || this.gateUnlocking || this.gateOpen) return;
+      if (!level.hasReserveNode || this.gateUnlocking || this.gateClosing) return;
       if (!this.isNearSiphonValve()) {
         this.valveNotice = "MOVE CLOSER TO THE BRONZE VALVES";
         this.valveNoticeTime = 1.6;
@@ -969,13 +998,19 @@
       }
 
       if (changed) this.updateHud();
-      if (this.isPuzzleReady()) this.beginGateUnlock();
+      if (this.gateWindowExpired && !this.isWaterBalanced()) this.gateWindowExpired = false;
+      if (this.gateOpen && (!this.isWaterBalanced() || !this.isPolarityMatched())) {
+        this.closeGate("WATER OR BRIDGE SHIFTED · GATE SEALED");
+        this.gateWindowExpired = false;
+      }
+      if (!this.gateWindowExpired && this.isPuzzleReady()) this.beginGateUnlock();
       this.updateObjectiveAndGuide();
     }
 
     beginGateUnlock() {
       if (!this.stateManager.is(GAME_STATE.PLAYING) || this.timeLeft <= 0 ||
-          this.gateUnlocking || this.gateOpen || !this.isPuzzleReady()) return;
+          this.gateUnlocking || this.gateClosing || this.gateOpen ||
+          this.gateWindowExpired || !this.isPuzzleReady()) return;
       this.gateUnlocking = true;
       this.gateAnimationTime = 0;
       this.valveOpen = false;
@@ -990,22 +1025,110 @@
     }
 
     updateGate(dt) {
+      if (this.gateClosing) {
+        this.gateAnimationTime = Math.min(GATE_CLOSE_DURATION, this.gateAnimationTime + dt);
+        if (this.gateAnimationTime >= GATE_CLOSE_DURATION) {
+          this.gateClosing = false;
+          this.gateAnimationTime = 0;
+        }
+        return;
+      }
       if (!this.gateUnlocking) return;
       if (!this.isWaterBalanced() || !this.isPolarityMatched()) {
-        this.gateUnlocking = false;
-        this.gateAnimationTime = 0;
+        this.closeGate("BALANCE LOST · GATE SEALED");
         return;
       }
       this.gateAnimationTime = Math.min(GATE_OPEN_DURATION, this.gateAnimationTime + dt);
       if (this.gateAnimationTime >= GATE_OPEN_DURATION) {
         this.gateUnlocking = false;
         this.gateOpen = true;
+        this.gateWindowTimeLeft = this.currentLevel().gateWindow;
+        this.gateDisplayedTenths = Math.ceil(this.gateWindowTimeLeft * 10);
+        this.gateLastCountdownSecond = Math.ceil(this.gateWindowTimeLeft);
+        this.playGateTone("open");
         this.valveNotice = "EXIT GATE OPEN · WALK TO THE CENTER GATE";
         this.valveNoticeTime = 2.4;
         const gate = this.getExitGateBounds();
         this.burst(gate.x + gate.width / 2, gate.y + gate.height / 2, "#91d0a6", 18);
         this.updateHud();
       }
+    }
+
+    updateGateWindow(dt) {
+      if (!this.isWaterBalanced() || !this.isPolarityMatched()) {
+        this.closeGate("WATER OR BRIDGE SHIFTED · GATE SEALED");
+        this.gateWindowExpired = false;
+        return;
+      }
+      this.gateWindowTimeLeft = Math.max(0, this.gateWindowTimeLeft - dt);
+      const tenths = Math.ceil(this.gateWindowTimeLeft * 10);
+      if (tenths !== this.gateDisplayedTenths) {
+        this.gateDisplayedTenths = tenths;
+        this.ui.gateWindow.textContent = this.gateWindowTimeLeft.toFixed(1);
+        this.ui.gateWindowStat.dataset.state = this.gateWindowTimeLeft <= 3 ? "urgent" : "active";
+      }
+      const seconds = Math.ceil(this.gateWindowTimeLeft);
+      if (seconds !== this.gateLastCountdownSecond && seconds <= 3 && seconds > 0) {
+        this.playGateTone("tick");
+      }
+      this.gateLastCountdownSecond = seconds;
+      if (this.gateWindowTimeLeft <= 0) {
+        this.gateWindowExpired = true;
+        this.closeGate("WINDOW EXPIRED · CHANGE AND REBALANCE WATER");
+      }
+    }
+
+    closeGate(notice) {
+      if (!this.gateOpen && !this.gateUnlocking) return;
+      const wasOpen = this.gateOpen;
+      this.gateOpen = false;
+      this.gateUnlocking = false;
+      this.gateClosing = true;
+      this.gateAnimationTime = 0;
+      this.gateWindowTimeLeft = 0;
+      this.gateDisplayedTenths = -1;
+      if (wasOpen) this.playGateTone("close");
+      if (notice) {
+        this.valveNotice = notice;
+        this.noticeTone = "error";
+        this.valveNoticeTime = 2.2;
+      }
+      this.updateHud();
+    }
+
+    initializeAudio() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass || this.audioContext) return;
+      try {
+        this.audioContext = new AudioContextClass();
+        if (this.audioContext.state === "suspended") {
+          this.audioContext.resume().catch((error) => console.warn("Gate audio could not be started.", error));
+        }
+      } catch (error) {
+        console.warn("Gate audio is unavailable in this browser.", error);
+      }
+    }
+
+    playGateTone(kind) {
+      if (!this.audioContext) return;
+      const notes = kind === "open" ? [523.25, 659.25, 783.99]
+        : kind === "tick" ? [587.33]
+          : [392, 261.63];
+      const now = this.audioContext.currentTime;
+      notes.forEach((frequency, index) => {
+        const oscillator = this.audioContext.createOscillator();
+        const gain = this.audioContext.createGain();
+        const start = now + index * .11;
+        oscillator.type = "sine";
+        oscillator.frequency.setValueAtTime(frequency, start);
+        gain.gain.setValueAtTime(.0001, start);
+        gain.gain.exponentialRampToValueAtTime(kind === "tick" ? .025 : .045, start + .025);
+        gain.gain.exponentialRampToValueAtTime(.0001, start + .16);
+        oscillator.connect(gain);
+        gain.connect(this.audioContext.destination);
+        oscillator.start(start);
+        oscillator.stop(start + .17);
+      });
     }
 
     completeLevel() {
@@ -1027,7 +1150,7 @@
         const sign = selected.polarity === POLARITY.POSITIVE ? "+" : "−";
         this.ui.status.textContent = `MOVING ${selected.polarity.toUpperCase()} (${sign}) BLOCK · RELEASE TO PLACE`;
       } else if (this.gateOpen) {
-        this.ui.status.textContent = "EXIT GATE OPEN · ENTER THE CENTER GATE";
+        this.ui.status.textContent = `GATE WINDOW · ${Math.ceil(this.gateWindowTimeLeft)}s · REACH THE CENTER`;
         tone = "valid";
       } else if (this.gateUnlocking) {
         this.ui.status.textContent = "PUZZLE VERIFIED · EXIT GATE OPENING";
@@ -1906,7 +2029,9 @@
       const { x, y, width, height } = this.getExitGateBounds();
       const progress = this.gateOpen ? 1 : this.gateUnlocking
         ? this.clamp(this.gateAnimationTime / GATE_OPEN_DURATION, 0, 1)
-        : 0;
+        : this.gateClosing
+          ? 1 - this.clamp(this.gateAnimationTime / GATE_CLOSE_DURATION, 0, 1)
+          : 0;
       const easedProgress = 1 - Math.pow(1 - progress, 3);
       const innerX = x + 7;
       const innerY = y + 7;
@@ -1914,7 +2039,7 @@
       const innerHeight = height - 14;
       const panelWidth = innerWidth / 2 + 1;
       const panelShift = easedProgress * panelWidth;
-      const stateLabel = this.gateOpen ? "OPEN" : this.gateUnlocking ? "UNLOCKING" : "LOCKED";
+      const stateLabel = this.gateOpen ? "OPEN" : this.gateUnlocking ? "UNLOCKING" : this.gateClosing ? "CLOSING" : "LOCKED";
       const pulse = this.reduceMotion ? 0 : Math.sin(time * 3.5) * .12;
 
       ctx.save();
@@ -2014,8 +2139,18 @@
       if (this.gateOpen) {
         const bob = this.reduceMotion ? 0 : Math.sin(time * 4) * 3;
         ctx.font = "9px 'DM Mono', monospace";
-        ctx.fillStyle = "#d9f7df";
-        ctx.fillText("ENTER EXIT ↓", this.width / 2, y - 24 + bob);
+        ctx.fillStyle = this.gateWindowTimeLeft <= 3 ? "#ffb8a3" : "#d9f7df";
+        ctx.fillText(`WINDOW ${this.gateWindowTimeLeft.toFixed(1)}s · ENTER GATE`, this.width / 2, y - 25 + bob);
+        const timerWidth = 52;
+        ctx.fillStyle = "rgba(16, 12, 10, .8)";
+        ctx.fillRect(this.width / 2 - timerWidth / 2, y - 20, timerWidth, 2);
+        ctx.fillStyle = this.gateWindowTimeLeft <= 3 ? "#e58b65" : "#91d0a6";
+        ctx.fillRect(
+          this.width / 2 - timerWidth / 2,
+          y - 20,
+          timerWidth * this.gateWindowTimeLeft / this.currentLevel().gateWindow,
+          2
+        );
       }
       ctx.restore();
     }

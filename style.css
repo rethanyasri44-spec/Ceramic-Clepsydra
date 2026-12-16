@@ -64,6 +64,10 @@ button { font: inherit; }
 
 .hud-stats { display: flex; align-items: center; gap: clamp(18px, 3vw, 42px); }
 .stat { min-width: 74px; display: grid; gap: 6px; }
+.stat[hidden] { display: none; }
+.gate-window-stat { min-width: 82px; }
+.gate-window-stat .stat-value { color: #91d0a6; }
+.gate-window-stat[data-state="urgent"] .stat-value { color: #ff9a76; }
 .water-system { display: flex; align-items: center; gap: clamp(10px, 2vw, 24px); }
 .water-stat { min-width: 104px; --water-color: #81b9ce; }
 .stat-label { color: #9a8066; font-size: 8px; }
@@ -151,6 +155,7 @@ button { font: inherit; }
 .menu-controls { display: grid; justify-items: start; gap: 6px; padding-top: 16px; color: #90765d; font: 8px "DM Mono", monospace; letter-spacing: .14em; }
 .menu-controls kbd { color: #bca88c; }
 .screen-card.menu-panel { border-color: rgba(207, 151, 94, .31); background: linear-gradient(145deg, rgba(35, 25, 19, .97), rgba(20, 16, 13, .98)); }
+.menu-panel { max-height: calc(100dvh - 48px); overflow-y: auto; }
 .instruction-list { display: grid; gap: 13px; margin: 24px 0 28px; text-align: left; }
 .instruction-list > div { display: flex; align-items: center; gap: 14px; padding: 12px; border: 1px solid rgba(204, 169, 123, .12); }
 .instruction-mark { width: 25px; flex: 0 0 25px; color: #c89869; font-family: Georgia, serif; font-size: 19px; text-align: center; }
@@ -302,6 +307,7 @@ kbd { padding: 2px 5px; border: 1px solid rgba(204, 169, 123, .28); color: #e6d4
   .hud-brand .eyebrow { font-size: 7px; }
   .hud-stats { gap: 12px; }
   .stat { min-width: 46px; }
+  .gate-window-stat { min-width: 64px; }
   .water-system { gap: 8px; }
   .water-stat { min-width: 76px; }
   .stat-label { font-size: 7px; letter-spacing: .1em; }
@@ -342,6 +348,7 @@ kbd { padding: 2px 5px; border: 1px solid rgba(204, 169, 123, .28); color: #e6d4
   .water-status { font-size: 6px; letter-spacing: .08em; }
   .pause-button { grid-area: pause; width: 30px; height: 30px; margin: 0; }
   .stat { min-width: 34px; }
+  .gate-window-stat { min-width: 52px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
