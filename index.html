@@ -115,6 +115,15 @@
           </li>
         </ul>
       </div>
+      <button class="hint-button" id="hint-button" type="button" aria-expanded="false">
+        <span aria-hidden="true">✦</span>
+        <span>Request a hint</span>
+        <kbd>H</kbd>
+      </button>
+      <div class="hint-card" id="hint-card" hidden>
+        <span class="eyebrow">KEEPER'S HINT</span>
+        <p id="hint-copy">Follow the active objective.</p>
+      </div>
       <div class="guide-card" id="guide-card">
         <span class="eyebrow" id="guide-eyebrow">WATER &amp; VALVE MECHANISM</span>
         <p class="guide-copy" id="guide-copy">Walk right to the Bronze Valve. Press <kbd>E</kbd> to flow water from
@@ -169,6 +178,10 @@
         <span class="eyebrow">THE KILN'S MEASURES</span>
         <h2>Choose a level</h2>
         <p class="intro-copy">Completed levels stay unlocked on this device.</p>
+        <div class="campaign-progress">
+          <div class="campaign-progress-copy"><span>CAMPAIGN PROGRESS</span><b id="campaign-progress-value">0 / 3 COMPLETE</b></div>
+          <div class="campaign-progress-track"><span id="campaign-progress-fill"></span></div>
+        </div>
         <div class="level-options">
           <button class="level-option" id="level-1-button" type="button">
             <span class="level-option-number">I</span>
@@ -252,10 +265,11 @@
     </section>
 
     <section class="screen" id="settings-screen" hidden>
-      <div class="screen-card compact-card menu-panel">
+      <div class="screen-card settings-card menu-panel">
         <span class="eyebrow">MAKE THE KILN YOURS</span>
         <h2>Settings</h2>
         <p class="intro-copy">Shape the kiln's sound and motion to suit your senses.</p>
+        <div class="settings-grid">
         <label class="setting-row" for="reduced-motion">
           <span><b>Reduce motion</b><small>Reduce movement in embers, hazards, and furnace glow.</small></span>
           <input id="reduced-motion" type="checkbox">
@@ -274,6 +288,27 @@
           <input id="ambience-volume" type="range" min="0" max="1" step="0.05" value="0.2">
           <output id="ambience-volume-value" for="ambience-volume">20%</output>
         </label>
+        <label class="setting-row setting-range" for="music-volume">
+          <span><b>Music</b><small>Control the kiln's atmospheric music mix.</small></span>
+          <input id="music-volume" type="range" min="0" max="1" step="0.05" value="0.35">
+          <output id="music-volume-value" for="music-volume">35%</output>
+        </label>
+        <label class="setting-row" for="hints-enabled">
+          <span><b>Optional hints</b><small>Allow the Keeper to reveal contextual hints during play.</small></span>
+          <input id="hints-enabled" type="checkbox" checked>
+        </label>
+        </div>
+        <div class="keyboard-guide">
+          <span class="eyebrow">KEYBOARD CONTROLS</span>
+          <div><span><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></span><b>Move</b></div>
+          <div><span><kbd>W</kbd> / <kbd>SPACE</kbd></span><b>Jump</b></div>
+          <div><span><kbd>E</kbd> / <kbd>Q</kbd></span><b>Valve one</b></div>
+          <div><span><kbd>R</kbd> / <kbd>T</kbd></span><b>Valve two</b></div>
+          <div><span><kbd>F</kbd> / <kbd>TAB</kbd></span><b>Select blocks</b></div>
+          <div><span><kbd>IJKL</kbd></span><b>Move block</b></div>
+          <div><span><kbd>H</kbd></span><b>Hint</b></div>
+          <div><span><kbd>ESC</kbd></span><b>Pause</b></div>
+        </div>
         <button class="primary-button" id="settings-back-button" type="button">Back to the kiln <span
             aria-hidden="true">↗</span></button>
       </div>
@@ -284,6 +319,12 @@
         <span class="eyebrow">THE KILN HOLDS ITS BREATH</span>
         <h2>Time is still.</h2>
         <p class="intro-copy">Your keeper is safe while the clock is paused.</p>
+        <div class="pause-summary">
+          <div><span>LEVEL</span><b id="pause-level">I · FIRST FIRING</b></div>
+          <div><span>TIME LEFT</span><b id="pause-time">90s</b></div>
+          <div><span>BRIDGE</span><b id="pause-bridge">0 / 1</b></div>
+          <div><span>HINTS USED</span><b id="pause-hints">0</b></div>
+        </div>
         <button class="primary-button" id="resume-button" type="button">Return to the kiln <span
             aria-hidden="true">↗</span></button>
         <button class="text-button" id="restart-button" type="button">Restart this level</button>
@@ -297,6 +338,12 @@
         <span class="result-mark" id="end-mark" aria-hidden="true">✦</span>
         <h2 id="end-title">The kiln grows quiet.</h2>
         <p class="intro-copy" id="end-copy"></p>
+        <div class="completion-stats" id="completion-stats" hidden>
+          <div><span>PUZZLE TIME</span><b id="stat-puzzle-time">00:00</b></div>
+          <div><span>BRIDGE LINKS</span><b id="stat-bridge-links">0 / 1</b></div>
+          <div><span>LIVES LEFT</span><b id="stat-lives-left">3</b></div>
+          <div><span>HINTS USED</span><b id="stat-hints-used">0</b></div>
+        </div>
         <div class="end-actions">
           <button class="primary-button" id="end-primary-button" type="button"><span class="button-label"
               id="end-primary-label">Next level</span><span aria-hidden="true">↗</span></button>

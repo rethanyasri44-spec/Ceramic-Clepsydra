@@ -15,6 +15,8 @@
   const CRACK_SCORCH_DURATION = 1.8;
   const CRACK_SCORCH_THRESHOLD = .55;
   const PROGRESS_STORAGE_KEY = "ceramic-clepsydra-highest-unlocked-v1";
+  const STATS_STORAGE_KEY = "ceramic-clepsydra-stats-v1";
+  const SETTINGS_STORAGE_KEY = "ceramic-clepsydra-settings-v1";
   const THERMAL_CRACK_PATTERNS = Object.freeze([
     { name: "LINE", segments: [{ offset: 0, scale: 1 }] },
     { name: "FORK", segments: [
@@ -254,6 +256,9 @@
         soundVolumeValue: document.getElementById("sound-volume-value"),
         ambienceVolume: document.getElementById("ambience-volume"),
         ambienceVolumeValue: document.getElementById("ambience-volume-value"),
+        musicVolume: document.getElementById("music-volume"),
+        musicVolumeValue: document.getElementById("music-volume-value"),
+        hintsEnabled: document.getElementById("hints-enabled"),
         reducedMotion: document.getElementById("reduced-motion"),
         levelGuide: document.getElementById("level-guide"),
         objectiveEyebrow: document.getElementById("objective-eyebrow"),
@@ -269,6 +274,20 @@
         objectiveOptionalText: document.getElementById("objective-optional-text"),
         guideCard: document.getElementById("guide-card"),
         guideCopy: document.getElementById("guide-copy"),
+        hintButton: document.getElementById("hint-button"),
+        hintCard: document.getElementById("hint-card"),
+        hintCopy: document.getElementById("hint-copy"),
+        campaignProgressValue: document.getElementById("campaign-progress-value"),
+        campaignProgressFill: document.getElementById("campaign-progress-fill"),
+        pauseLevel: document.getElementById("pause-level"),
+        pauseTime: document.getElementById("pause-time"),
+        pauseBridge: document.getElementById("pause-bridge"),
+        pauseHints: document.getElementById("pause-hints"),
+        completionStats: document.getElementById("completion-stats"),
+        statPuzzleTime: document.getElementById("stat-puzzle-time"),
+        statBridgeLinks: document.getElementById("stat-bridge-links"),
+        statLivesLeft: document.getElementById("stat-lives-left"),
+        statHintsUsed: document.getElementById("stat-hints-used"),
         status: document.getElementById("status-note"),
         footer: document.getElementById("footer-note")
       };
@@ -328,15 +347,24 @@
       this.optionalChallengeProgress = 0;
       this.optionalChallengeComplete = false;
       this.optionalGateBonus = 0;
+      this.hintCount = 0;
+      this.hintVisible = false;
+      this.hideHint();
       this.mouseDrainValve = null;
       this.mouseDrainPointerId = null;
       this.audioContext = null;
       this.audioMaster = null;
       this.audioEffects = null;
       this.audioAmbience = null;
+      this.audioMusic = null;
+      this.audioMusic = null;
       this.soundMuted = false;
       this.soundEffectsVolume = Number(this.ui.soundVolume.value);
       this.ambienceVolume = Number(this.ui.ambienceVolume.value);
+      this.musicVolume = Number(this.ui.musicVolume.value);
+      this.hintsEnabled = this.ui.hintsEnabled.checked;
+      this.hintCount = 0;
+      this.hintVisible = false;
       this.waterDripClock = 0;
       this.soundSequence = 0;
       this.valveNotice = "";
@@ -353,6 +381,8 @@
       this.ui.reducedMotion.checked = this.reduceMotion;
       this.ui.soundMuted.checked = this.soundMuted;
       this.updateSoundControl();
+      this.loadSettings();
+      this.levelStats = this.loadLevelStats();
       this.stateManager = new GameStateManager(() => this.renderState());
 
       this.bindEvents();
@@ -393,6 +423,9 @@
         }
         if (key === "f" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.selectNearestBlock();
+        }
+        if (key === "h" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
+          this.toggleHint();
         }
         if (key === "c" && !event.repeat && this.stateManager.is(GAME_STATE.PLAYING)) {
           this.toggleHiddenMechanism();
@@ -462,22 +495,39 @@
       document.getElementById("settings-back-button").addEventListener("click", () => this.setMenuView("main"));
       this.ui.reducedMotion.addEventListener("change", () => {
         this.reduceMotion = this.ui.reducedMotion.checked;
+        this.saveSettings();
       });
       this.ui.soundMuted.addEventListener("change", () => {
         this.soundMuted = this.ui.soundMuted.checked;
         this.updateAudioMix();
         this.updateSoundControl();
+        this.saveSettings();
       });
       this.ui.soundVolume.addEventListener("input", () => {
         this.soundEffectsVolume = Number(this.ui.soundVolume.value);
         this.ui.soundVolumeValue.value = `${Math.round(this.soundEffectsVolume * 100)}%`;
         this.updateAudioMix();
+        this.saveSettings();
       });
       this.ui.ambienceVolume.addEventListener("input", () => {
         this.ambienceVolume = Number(this.ui.ambienceVolume.value);
         this.ui.ambienceVolumeValue.value = `${Math.round(this.ambienceVolume * 100)}%`;
+        this.ui.musicVolumeValue.value = `${Math.round(this.musicVolume * 100)}%`;
+        this.updateAudioMix();
+        this.saveSettings();
+      });
+      this.ui.musicVolume.addEventListener("input", () => {
+        this.musicVolume = Number(this.ui.musicVolume.value);
+        this.ui.musicVolumeValue.value = `${Math.round(this.musicVolume * 100)}%`;
+        this.saveSettings();
         this.updateAudioMix();
       });
+      this.ui.hintsEnabled.addEventListener("change", () => {
+        this.hintsEnabled = this.ui.hintsEnabled.checked;
+        if (!this.hintsEnabled) this.hideHint();
+        this.saveSettings();
+      });
+      this.ui.hintButton.addEventListener("click", () => this.toggleHint());
       document.getElementById("resume-button").addEventListener("click", () => this.stateManager.transition(GAME_STATE.PLAYING));
       document.getElementById("restart-button").addEventListener("click", () => this.restartLevel());
       document.getElementById("pause-menu-button").addEventListener("click", () => this.returnToMenu());
@@ -490,6 +540,7 @@
         this.ui.soundMuted.checked = this.soundMuted;
         this.updateAudioMix();
         this.updateSoundControl();
+        this.saveSettings();
       });
     }
 
@@ -653,6 +704,84 @@
       }
     }
 
+    loadLevelStats() {
+      try {
+        const parsed = JSON.parse(window.localStorage.getItem(STATS_STORAGE_KEY) || "[]");
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (error) {
+        console.warn("Puzzle statistics could not be loaded.", error);
+        return [];
+      }
+    }
+
+    saveLevelStats() {
+      try {
+        window.localStorage.setItem(STATS_STORAGE_KEY, JSON.stringify(this.levelStats));
+      } catch (error) {
+        console.warn("Puzzle statistics could not be saved.", error);
+      }
+    }
+
+    recordLevelCompletion() {
+      const elapsed = Math.max(0, this.currentLevel().duration - this.timeLeft);
+      const entry = {
+        completedAt: Date.now(),
+        elapsed,
+        lives: this.lives,
+        hints: this.hintCount,
+        optionalChallenge: this.optionalChallengeComplete
+      };
+      const existing = this.levelStats[this.levelIndex] || { completions: 0, bestTime: Infinity, bestLives: 0 };
+      const next = {
+        completions: (existing.completions || 0) + 1,
+        bestTime: Math.min(existing.bestTime || Infinity, elapsed),
+        bestLives: Math.max(existing.bestLives || 0, this.lives)
+      };
+      this.levelStats[this.levelIndex] = next;
+      this.saveLevelStats();
+    }
+
+    loadSettings() {
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}");
+        if (typeof saved.reducedMotion === "boolean") {
+          this.reduceMotion = saved.reducedMotion;
+          this.ui.reducedMotion.checked = saved.reducedMotion;
+        }
+        if (typeof saved.muted === "boolean") {
+          this.soundMuted = saved.muted;
+          this.ui.soundMuted.checked = saved.muted;
+        }
+        if (Number.isFinite(saved.effects)) this.soundEffectsVolume = this.clamp(saved.effects, 0, 1);
+        if (Number.isFinite(saved.ambience)) this.ambienceVolume = this.clamp(saved.ambience, 0, 1);
+        if (Number.isFinite(saved.music)) this.musicVolume = this.clamp(saved.music, 0, 1);
+        if (typeof saved.hintsEnabled === "boolean") this.hintsEnabled = saved.hintsEnabled;
+        this.ui.soundVolume.value = String(this.soundEffectsVolume);
+        this.ui.ambienceVolume.value = String(this.ambienceVolume);
+        this.ui.musicVolume.value = String(this.musicVolume);
+        this.ui.hintsEnabled.checked = this.hintsEnabled;
+        this.updateSoundControl();
+        this.updateAudioMix();
+      } catch (error) {
+        console.warn("Settings could not be loaded.", error);
+      }
+    }
+
+    saveSettings() {
+      try {
+        window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({
+          reducedMotion: this.reduceMotion,
+          muted: this.soundMuted,
+          effects: this.soundEffectsVolume,
+          ambience: this.ambienceVolume,
+          music: this.musicVolume,
+          hintsEnabled: this.hintsEnabled
+        }));
+      } catch (error) {
+        console.warn("Settings could not be saved.", error);
+      }
+    }
+
     unlockNextLevel() {
       if (this.levelIndex >= LEVELS.length - 1 || this.highestUnlockedLevel > this.levelIndex) return;
       this.highestUnlockedLevel = this.levelIndex + 1;
@@ -668,10 +797,18 @@
       ];
       levels.forEach(({ button, state }, index) => {
         const unlocked = index <= this.highestUnlockedLevel;
+        const stats = this.levelStats[index];
         button.disabled = !unlocked;
         button.setAttribute("aria-label", `Level ${index + 1}: ${LEVELS[index].name.replace("THE ", "")}, ${unlocked ? "unlocked" : "locked"}`);
         state.textContent = unlocked ? index < this.highestUnlockedLevel ? "COMPLETE" : "UNLOCKED" : "LOCKED";
+        if (unlocked && stats?.completions) {
+          const best = Number.isFinite(stats.bestTime) ? this.formatTime(stats.bestTime) : "--:--";
+          state.textContent = `${stats.completions}× · BEST ${best}`;
+        }
       });
+      const completed = this.levelStats.filter((stats) => stats?.completions > 0).length;
+      this.ui.campaignProgressValue.textContent = `${completed} / ${LEVELS.length} COMPLETE`;
+      this.ui.campaignProgressFill.style.width = `${completed / LEVELS.length * 100}%`;
     }
 
     renderLevelIntro() {
@@ -897,6 +1034,14 @@
       if (this.drainOpen) this.stopSiphonDrain();
       if (this.drain2Open) this.stopValve2Drain();
       this.stateManager.transition(GAME_STATE.PAUSED);
+      this.updatePauseSummary();
+    }
+
+    updatePauseSummary() {
+      this.ui.pauseLevel.textContent = `${this.levelIndex + 1 ? ["I", "II", "III"][this.levelIndex] : "I"} · ${this.currentLevel().name.replace(/^THE /, "")}`;
+      this.ui.pauseTime.textContent = `${Math.max(0, Math.ceil(this.timeLeft))}s`;
+      this.ui.pauseBridge.textContent = `${this.pairedCount} / ${this.currentLevel().requiredPairs}`;
+      this.ui.pauseHints.textContent = String(this.hintCount);
     }
 
     showResult() {
@@ -910,6 +1055,12 @@
       this.ui.endMenu.hidden = false;
       this.ui.endRestart.textContent = `Retry Level ${this.levelIndex + 1}`;
       this.ui.endMenu.textContent = "Main Menu";
+      this.ui.completionStats.hidden = false;
+      const elapsed = Math.max(0, this.currentLevel().duration - this.timeLeft);
+      this.ui.statPuzzleTime.textContent = this.formatTime(elapsed);
+      this.ui.statBridgeLinks.textContent = `${this.pairedCount} / ${this.currentLevel().requiredPairs}`;
+      this.ui.statLivesLeft.textContent = String(this.lives);
+      this.ui.statHintsUsed.textContent = String(this.hintCount);
       if (completed) {
         this.ui.endEyebrow.textContent = level.challengeStage ? "FINAL TEMPER · VICTORY" : "FIRST FIRING · VICTORY";
         this.ui.endTitle.textContent = finalLevel ? "The bronze holds." : "The keeper passes.";
@@ -1674,8 +1825,10 @@
         this.audioMaster = this.audioContext.createGain();
         this.audioEffects = this.audioContext.createGain();
         this.audioAmbience = this.audioContext.createGain();
+        this.audioMusic = this.audioContext.createGain();
         this.audioEffects.connect(this.audioMaster);
         this.audioAmbience.connect(this.audioMaster);
+        this.audioMusic.connect(this.audioMaster);
         this.audioMaster.connect(this.audioContext.destination);
         this.createFurnaceAmbience();
         this.updateAudioMix();
@@ -1718,14 +1871,33 @@
       rumble.connect(rumbleGain);
       rumbleGain.connect(this.audioAmbience);
       rumble.start();
+
+      const drone = this.audioContext.createOscillator();
+      const droneGain = this.audioContext.createGain();
+      drone.type = "triangle";
+      drone.frequency.value = 65.41;
+      droneGain.gain.value = .08;
+      drone.connect(droneGain);
+      droneGain.connect(this.audioMusic);
+      drone.start();
+
+      const overtone = this.audioContext.createOscillator();
+      const overtoneGain = this.audioContext.createGain();
+      overtone.type = "sine";
+      overtone.frequency.value = 98;
+      overtoneGain.gain.value = .035;
+      overtone.connect(overtoneGain);
+      overtoneGain.connect(this.audioMusic);
+      overtone.start();
     }
 
     updateAudioMix() {
-      if (!this.audioContext || !this.audioMaster || !this.audioEffects || !this.audioAmbience) return;
+      if (!this.audioContext || !this.audioMaster || !this.audioEffects || !this.audioAmbience || !this.audioMusic) return;
       const now = this.audioContext.currentTime;
       this.audioMaster.gain.setTargetAtTime(this.soundMuted ? 0 : 1, now, .025);
       this.audioEffects.gain.setTargetAtTime(this.soundEffectsVolume, now, .025);
       this.audioAmbience.gain.setTargetAtTime(this.ambienceVolume, now, .08);
+      this.audioMusic.gain.setTargetAtTime(this.musicVolume, now, .08);
     }
 
     updateSoundControl() {
@@ -1734,6 +1906,7 @@
       this.ui.soundToggle.textContent = this.soundMuted ? "×" : "♫";
       this.ui.soundVolumeValue.value = `${Math.round(this.soundEffectsVolume * 100)}%`;
       this.ui.ambienceVolumeValue.value = `${Math.round(this.ambienceVolume * 100)}%`;
+      this.ui.musicVolumeValue.value = `${Math.round(this.musicVolume * 100)}%`;
     }
 
     playGateTone(kind) {
@@ -1771,6 +1944,7 @@
       if (!this.stateManager.is(GAME_STATE.PLAYING) || !this.gateOpen) return;
       const gate = this.getExitGateBounds();
       this.burst(gate.x + gate.width / 2, gate.y + gate.height * .6, "#b9e3c2", 24);
+      this.recordLevelCompletion();
       this.unlockNextLevel();
       this.updateHud();
       this.stateManager.transition(GAME_STATE.LEVEL_COMPLETE);
@@ -4678,6 +4852,64 @@
         ctx.fill();
       }
       ctx.globalAlpha = 1;
+    }
+
+    formatTime(seconds) {
+      const safe = Math.max(0, Math.ceil(seconds));
+      const minutes = Math.floor(safe / 60);
+      const remainder = safe % 60;
+      return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+    }
+
+    toggleHint() {
+      if (!this.hintsEnabled) {
+        this.valveNotice = "HINTS ARE DISABLED IN SETTINGS";
+        this.valveNoticeTime = 1.8;
+        return;
+      }
+      if (this.hintVisible) {
+        this.hideHint();
+        return;
+      }
+      this.hintCount += 1;
+      let hint;
+      if (!this.isPolarityMatched()) {
+        const next = this.currentLevel().requiredBlockConnections.find((connection) =>
+          !this.blockConnections.some((link) =>
+            (link.aId === connection.a && link.bId === connection.b) ||
+            (link.aId === connection.b && link.bId === connection.a)
+          )
+        );
+        hint = next
+          ? next.bayIndex === null
+            ? `Move blocks #${next.a} and #${next.b} close together. Opposite symbols attract; wrong or same-polarity pairs do not form a bridge.`
+            : `Connect blocks #${next.a} and #${next.b} inside Bay ${next.bayIndex + 1}. Opposite symbols attract; wrong bays repel.`
+          : "Recheck the numbered bridge route.";
+      } else if (!this.isWaterBalanced()) {
+        hint = this.currentLevel().hasReserveNode
+          ? `Balance all three nodes: Source ${this.currentLevel().sourceTargetWater}%, Reserve ${this.currentLevel().reserveTargetWater}%, Receiver ${this.currentLevel().targetWater}%. Close both valves before the gate can open.`
+          : `Move the Bronze Valve until Source reaches ${this.currentLevel().sourceTargetWater}% and Receiver reaches ${this.currentLevel().targetWater}%.`;
+      } else if (this.hiddenMechanismActive === false && this.currentLevel().hiddenMechanism) {
+        hint = "The concealed glyph near the left side can lock the moving platforms. Return left and press C.";
+      } else if (this.gateWindowExpired || this.gateOpen) {
+        hint = "The center gate is the exit. During the open window, move straight through the arch before the timer expires.";
+      } else {
+        hint = "Your bridge and water targets are ready. Close every valve and keep the puzzle stable until the gate begins to open.";
+      }
+      this.hintVisible = true;
+      this.ui.hintCopy.textContent = hint;
+      this.ui.hintCard.hidden = false;
+      this.ui.hintButton.setAttribute("aria-expanded", "true");
+      this.ui.hintButton.querySelector("span:nth-child(2)").textContent = "Hide hint";
+    }
+
+    hideHint() {
+      this.hintVisible = false;
+      if (!this.ui.hintCard) return;
+      this.ui.hintCard.hidden = true;
+      this.ui.hintButton.setAttribute("aria-expanded", "false");
+      const label = this.ui.hintButton.querySelector("span:nth-child(2)");
+      if (label) label.textContent = "Request a hint";
     }
 
     clamp(value, min, max) {
